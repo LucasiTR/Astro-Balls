@@ -3,6 +3,7 @@ import sys
 import os
 import math
 import constants
+import text_effects
 
 from pygame.constants import K_LEFT, K_UP, QUIT
 from pygame.mouse import get_pos
@@ -163,9 +164,7 @@ def main():
                 player.respawn(constants.SCREEN_WIDTH // 2, constants.SCREEN_HEIGHT // 2)
                 player_alive = True
 
-                player_alive = True
         screen.fill("black")
-
         score_surface = font.render(f"Score: {score}", True, "white")
         screen.blit(score_surface, (10, 10))
         lives_surface = font.render(f"Lives: {lives}", True, "white")
@@ -183,11 +182,12 @@ def main():
                     current_state = "MAIN_MENU"
                 elif IS_MOBILE and event.type == pygame.FINGERDOWN:
                     current_state = "MAIN_MENU"
+
             screen.fill("black")
             over_surface = font.reader("GAME OVER - Tap screen or press ESC to exit", True, "red")
             screen.blit(over_surface, (constants.SCREEN_WIDTH // 2 - 180, constants.SCREEN_HEIGHT // 2))
-        pygame.display.flip()
-        dt = clock.tick(60) / 1000
+            pygame.display.flip()
+            dt = clock.tick(60) / 1000
         print(dt)
     print(f"Starting Asteroids with pygame version {pygame.version.ver}")
     print(f"Screen width: {SCREEN_WIDTH}\nScreen height: {SCREEN_HEIGHT}")
