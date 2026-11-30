@@ -3,11 +3,14 @@ import pygame
 import math
 import constants
 from leaderboard import LeaderboardManager
+from text_effects import create_fading_text, create_rainbow_title
 
 class MainMenu:
     def __init__(self):
-        self.font_title = pygame.font.SysFont("Arial", 45, bold=True)
-        self.font_options = pygame.font.SysFont("Arial", 24)
+        try:
+            self.font_title = pygame.font.Font("assets/fonts/Orbitron.ttf", 72)
+        except FileNotFoundError:
+            self.font_title = pygame.font.SysFont("Arial", 72, bold=True)
         self.leaderboard = LeaderboardManager()
 
         # --- CIRCULAR MENU UI BUTTONS ---
