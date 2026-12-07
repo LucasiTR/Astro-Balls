@@ -27,10 +27,6 @@ def main():
     pygame.mixer.init()
     print("4. mixer init done")
 
-    over_surface = font.reader("GAME OVER - Tap screen or press ESC to exit", True, "red")
-    screen.blit(over_surface, (constants.SCREEN_WIDTH // 2 - 180, constants.SCREEN_HEIGHT // 2))
-    pygame.display.flip()
-
     FORCE_MOBILE_PREVIEW = False
     IS_MOBILE = "ANDROID ARGUMENT" in os.environ or FORCE_MOBILE_PREVIEW
 
@@ -208,3 +204,4 @@ def main():
                 dt = clock.tick(60) / 1000
     print(f"Starting Asteroids with pygame version {pygame.version.ver}")
     print(f"Screen width: {SCREEN_WIDTH}\nScreen height: {SCREEN_HEIGHT}")
+main()
