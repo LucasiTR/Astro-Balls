@@ -1,5 +1,3 @@
-import pygame
-
 SCREEN_WIDTH = 1280
 SCREEN_HEIGHT = 720
 LINE_WIDTH = 2
@@ -17,6 +15,5 @@ ASTEROID_MAX_RADIUS = ASTEROID_MIN_RADIUS * ASTEROID_KINDS
 
 SHOT_RADIUS = 5
 
-TOUCH_DEADZONE = 0.15
-JOYSTICK_RADIUS = 70
-BUTTON_RADIUS = 45
+# Seconds the ship stays off the board after a hit. From the sounds update.
+PLAYER_RESPAWN_SECONDS = 5.0

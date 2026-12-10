@@ -1,5 +1,3 @@
-from this import d
-
 import pygame
 import constants
 

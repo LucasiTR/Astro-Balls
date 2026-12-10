@@ -10,3 +10,9 @@ leaderboard.json
 
 # Virtual environments
 .venv
+
+# Buildozer / local screenshots from a headless run
+.buildozer/
+bin/
+astro-balls-*.png
+*:Zone.Identifier
