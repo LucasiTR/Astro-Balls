@@ -4,9 +4,24 @@ LINE_WIDTH = 2
 
 PLAYER_RADIUS = 20
 PLAYER_TURN_SPEED = 300
-PLAYER_SPEED = 200
 PLAYER_SHOOT_SPEED = 500
 PLAYER_SHOOT_COOLDOWN_SECONDS = 0.3
+
+# Coupled drift, closer to Star Citizen than to classic endless Asteroids coast.
+# Thrust speeds you up along the nose. Letting go glides for a couple of seconds.
+PLAYER_ACCEL = 240.0  # pixels per second squared while thrusting forward
+PLAYER_MAX_SPEED = 280.0  # cap so a phone screen stays controllable
+# Per-second exponential damping. 0.85 fades top speed to ~8% in about 3 seconds.
+PLAYER_COAST_DAMPING = 0.85
+# Much weaker while the engine is on, so thrust can still reach top speed.
+PLAYER_THRUST_DAMPING = 0.08
+PLAYER_BRAKE_STRENGTH = 180.0  # pixels per second squared, against current velocity
+# How fast velocity swings toward the nose while thrusting (coupled-mode steer).
+PLAYER_ALIGN_STRENGTH = 1.4
+# Reverse only creeps backward once you are already this slow.
+PLAYER_BRAKE_STANDSTILL = 45.0
+PLAYER_REVERSE_ACCEL = 50.0
+PLAYER_REVERSE_MAX = 36.0
 
 ASTEROID_MIN_RADIUS = 20
 ASTEROID_KINDS = 3
@@ -17,3 +32,25 @@ SHOT_RADIUS = 5
 
 # Seconds the ship stays off the board after a hit. From the sounds update.
 PLAYER_RESPAWN_SECONDS = 5.0
+
+# Beam is a line weapon. It stays locked until the score reaches this.
+BEAM_UNLOCK_SCORE = 2000
+BEAM_LENGTH = 760
+BEAM_RECHARGE_SECONDS = 4.5  # empty meter back to BEAM READY
+BEAM_VISIBLE_SECONDS = 0.2
+
+# Bright colors on dark space so the ship stays readable on a phone.
+COLOR_BG = (4, 6, 16)
+COLOR_SHIP = (80, 240, 255)
+COLOR_FLAME = (255, 150, 40)
+COLOR_SHOT = (255, 236, 90)
+COLOR_ASTEROID_SMALL = (130, 230, 255)
+COLOR_ASTEROID_MED = (255, 170, 70)
+COLOR_ASTEROID_LARGE = (220, 140, 255)
+COLOR_BEAM = (140, 255, 190)
+COLOR_BEAM_CORE = (230, 255, 245)
+COLOR_HUD = (236, 244, 255)
+COLOR_BEAM_READY = (120, 255, 170)
+COLOR_BEAM_WAIT = (140, 160, 180)
+COLOR_EXPLOSION = (255, 120, 70)
+COLOR_TEXT_DIM = (190, 200, 220)

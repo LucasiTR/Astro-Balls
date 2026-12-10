@@ -83,3 +83,24 @@ class LeaderboardManager:
         scores = list(self.data.get("scores", []))
         scores.sort(key=lambda entry: entry.get("score", 0), reverse=True)
         return scores
+
+    def best_score(self):
+        scores = self.get_scores()
+        if not scores:
+            return 0
+        return int(scores[0].get("score", 0))
+
+    def get_setting(self, key, default):
+        settings = self.data.get("settings")
+        if not isinstance(settings, dict):
+            return default
+        return settings.get(key, default)
+
+    def set_setting(self, key, value):
+        # Settings live in the same file as the scores so Android has one save path.
+        settings = self.data.get("settings")
+        if not isinstance(settings, dict):
+            settings = {}
+            self.data["settings"] = settings
+        settings[key] = value
+        self.save_scores()

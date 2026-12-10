@@ -9,7 +9,14 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 import pygame
 from asteroid import Asteroid
 from asteroidfield import AsteroidField
-from constants import ASTEROID_MIN_RADIUS, PLAYER_SPEED, SCREEN_HEIGHT, SCREEN_WIDTH
+from backgrounds import unlocked_backgrounds
+from constants import (
+    ASTEROID_MIN_RADIUS,
+    PLAYER_BRAKE_STRENGTH,
+    PLAYER_MAX_SPEED,
+    SCREEN_HEIGHT,
+    SCREEN_WIDTH,
+)
 from controls import TouchController
 from main import begin_round
 from main_menu import MainMenu
@@ -82,24 +89,30 @@ class PlayerTests(unittest.TestCase):
         Player.containers = (self.updatable, self.drawable)
         Shot.containers = (self.shots,)
 
+    def _thrust(self, player, seconds):
+        player.touch["thrust"] = True
+        steps = max(1, int(seconds / (1 / 60)))
+        for _ in range(steps):
+            player.update(1 / 60)
+        player.touch["thrust"] = False
+
     def test_thrust_follows_the_nose(self):
-        player = Player(100, 100)
+        player = Player(400, 200)
         nose = player.triangle()[0] - player.position
-        player.move(1)
-        delta = player.position - pygame.Vector2(100, 100)
+        self._thrust(player, 1.0)
+        delta = player.position - pygame.Vector2(400, 200)
         self.assertGreater(delta.dot(nose), 0)
-        # Rotation 0 points down the screen, the same vector the triangle uses.
-        self.assertAlmostEqual(player.position.y, 100 + PLAYER_SPEED)
-        self.assertAlmostEqual(player.position.x, 100)
+        self.assertGreater(player.velocity.dot(nose), 0)
+        self.assertLessEqual(player.velocity.length(), PLAYER_MAX_SPEED + 1e-4)
 
     def test_touch_thrust_uses_the_same_direction(self):
-        player = Player(100, 100)
-        player.touch["thrust"] = True
-        player.update(1)
-        self.assertAlmostEqual(player.position.y, 100 + PLAYER_SPEED)
+        player = Player(400, 200)
+        self._thrust(player, 0.5)
+        self.assertGreater(player.velocity.y, 0)
+        self.assertAlmostEqual(player.velocity.x, 0, delta=1)
 
     def test_keyboard_thrust_uses_the_same_direction(self):
-        player = Player(100, 100)
+        player = Player(400, 200)
         original = pygame.key.get_pressed
 
         class Held:
@@ -108,10 +121,45 @@ class PlayerTests(unittest.TestCase):
 
         pygame.key.get_pressed = lambda: Held()
         try:
-            player.update(1)
+            for _ in range(30):
+                player.update(1 / 60)
         finally:
             pygame.key.get_pressed = original
-        self.assertAlmostEqual(player.position.y, 100 + PLAYER_SPEED)
+        self.assertGreater(player.velocity.y, 0)
+
+    def test_coast_slows_without_stopping_instantly(self):
+        player = Player(400, 200)
+        self._thrust(player, 2.0)
+        speed = player.velocity.length()
+        self.assertGreater(speed, 50)
+        player.update(1 / 60)
+        after_one_frame = player.velocity.length()
+        self.assertLess(after_one_frame, speed)
+        self.assertGreater(after_one_frame, speed * 0.9)
+        for _ in range(18):
+            player.update(1 / 60)
+        self.assertGreater(player.velocity.length(), speed * 0.5)
+
+    def test_brake_reduces_speed_without_reversing(self):
+        player = Player(400, 200)
+        player.velocity = pygame.Vector2(0, 200)
+        player.touch["reverse"] = True
+        player.update(0.2)
+        self.assertLess(player.velocity.y, 200)
+        self.assertGreater(player.velocity.y, 0)
+        # A long brake still must not flip the drift backward.
+        player.velocity = pygame.Vector2(0, 80)
+        player.update(2.0)
+        self.assertGreaterEqual(player.velocity.y, 0)
+        self.assertLess(player.velocity.length(), 80)
+
+    def test_top_speed_is_respected(self):
+        player = Player(400, 200)
+        self._thrust(player, 8.0)
+        self.assertAlmostEqual(player.velocity.length(), PLAYER_MAX_SPEED, delta=1.0)
+        self.assertLessEqual(player.velocity.length(), PLAYER_MAX_SPEED + 1e-4)
+        # Brake strength is a real deceleration, not zero.
+        self.assertGreater(PLAYER_BRAKE_STRENGTH, 0)
 
     def test_shoot_cooldown_and_direction(self):
         player = Player(200, 200)
@@ -206,6 +254,111 @@ class TouchTests(unittest.TestCase):
         )
         signals = self.touch.process_events([event], self.window, self.dest)
         self.assertTrue(signals["thrust"])
+
+    def test_dpad_sets_the_same_flags(self):
+        self.touch.set_style("dpad")
+        signals = self.touch.process_events(
+            [pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=self.touch.dpad["left"], button=1)],
+            self.window,
+            self.dest,
+        )
+        self.assertTrue(signals["rotate_left"])
+        self.assertFalse(signals["rotate_right"])
+        self.assertFalse(signals["thrust"])
+        self.touch.process_events(
+            [pygame.event.Event(pygame.MOUSEBUTTONUP, pos=self.touch.dpad["left"], button=1)],
+            self.window,
+            self.dest,
+        )
+        signals = self.touch.process_events(
+            [pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=self.touch.dpad["thrust"], button=1)],
+            self.window,
+            self.dest,
+        )
+        self.assertTrue(signals["thrust"])
+        signals = self.touch.process_events(
+            [
+                pygame.event.Event(pygame.MOUSEBUTTONUP, pos=self.touch.dpad["thrust"], button=1),
+                pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=self.touch.dpad["reverse"], button=1),
+            ],
+            self.window,
+            self.dest,
+        )
+        self.assertTrue(signals["reverse"])
+        self.assertFalse(signals["thrust"])
+        signals = self.touch.process_events(
+            [
+                pygame.event.Event(pygame.MOUSEBUTTONUP, pos=self.touch.dpad["reverse"], button=1),
+                pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=self.touch.dpad["right"], button=1),
+            ],
+            self.window,
+            self.dest,
+        )
+        self.assertTrue(signals["rotate_right"])
+
+
+class BeamTests(unittest.TestCase):
+    def setUp(self):
+        self.group = pygame.sprite.Group()
+        Asteroid.containers = (self.group,)
+        Player.containers = pygame.sprite.Group()
+        Shot.containers = pygame.sprite.Group()
+
+    def test_beam_unlocks_at_2000_and_hits_along_its_line(self):
+        from player import segment_hits_circle
+
+        player = Player(200, 200)
+        player.score = 1999
+        player.beam_energy = 1.0
+        self.assertFalse(player.beam_is_ready())
+        player.score = 2000
+        self.assertTrue(player.beam_is_ready())
+        ahead = Asteroid(200, 400, ASTEROID_MIN_RADIUS * 2)
+        aside = Asteroid(520, 400, ASTEROID_MIN_RADIUS)
+        origin, direction, length = player.beam_segment()
+        self.assertTrue(segment_hits_circle(origin, direction, length, ahead.position, ahead.radius))
+        self.assertFalse(segment_hits_circle(origin, direction, length, aside.position, aside.radius))
+        # The FIRE flag is what the touch fire button sets.
+        player.touch["shoot"] = True
+        player.update(1 / 60)
+        self.assertTrue(player.beam_fired)
+        self.assertFalse(player.beam_is_ready())
+        self.assertLess(player.beam_energy, 1.0)
+
+
+class BackgroundUnlockTests(unittest.TestCase):
+    def test_milestones_unlock_backgrounds(self):
+        self.assertEqual([bg["id"] for bg in unlocked_backgrounds(0)], ["starfield", "nebula"])
+        self.assertEqual(
+            [bg["id"] for bg in unlocked_backgrounds(999)],
+            ["starfield", "nebula"],
+        )
+        ids = [bg["id"] for bg in unlocked_backgrounds(1000)]
+        self.assertIn("aurora", ids)
+        self.assertNotIn("ember", ids)
+        ids = [bg["id"] for bg in unlocked_backgrounds(2500)]
+        self.assertIn("ember", ids)
+        self.assertNotIn("galaxy", ids)
+        ids = [bg["id"] for bg in unlocked_backgrounds(5000)]
+        self.assertIn("galaxy", ids)
+
+    def test_settings_round_trip_keeps_scores(self):
+        handle = tempfile.NamedTemporaryFile(suffix=".json", delete=False)
+        handle.close()
+        try:
+            from leaderboard import LeaderboardManager
+
+            board = LeaderboardManager(filename=handle.name)
+            board.add_score("ace", 2500)
+            board.set_setting("control", "dpad")
+            board.set_setting("background", "ember")
+            again = LeaderboardManager(filename=handle.name)
+            self.assertEqual(again.best_score(), 2500)
+            self.assertEqual(again.get_setting("control", "joystick"), "dpad")
+            self.assertEqual(again.get_setting("background", "starfield"), "ember")
+            self.assertEqual(again.get_scores()[0]["name"], "ACE")
+        finally:
+            os.remove(handle.name)
 
 
 class MenuTests(unittest.TestCase):

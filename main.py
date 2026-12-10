@@ -5,8 +5,15 @@ from asteroid import Asteroid
 from asteroidfield import AsteroidField
 from audio import init as init_audio
 from audio import play
+from backgrounds import BackgroundField
 from constants import (
     ASTEROID_MIN_RADIUS,
+    COLOR_BEAM_READY,
+    COLOR_BEAM_WAIT,
+    COLOR_BG,
+    COLOR_EXPLOSION,
+    COLOR_HUD,
+    COLOR_TEXT_DIM,
     PLAYER_RESPAWN_SECONDS,
     SCREEN_HEIGHT,
     SCREEN_WIDTH,
@@ -14,7 +21,7 @@ from constants import (
 from controls import TouchController
 from logger import log_event, log_state
 from main_menu import MainMenu, load_font
-from player import Player
+from player import Player, segment_hits_circle
 from shot import Shot
 from viewport import fit_rect, present
 
@@ -115,19 +122,58 @@ def _foreground_event(event) -> bool:
 
 
 def _draw_game_over(surface, font, big_font, score, initials, qualifies):
-    surface.fill("black")
-    title = big_font.render("GAME OVER", True, "white")
+    title = big_font.render("GAME OVER", True, COLOR_HUD)
     surface.blit(title, title.get_rect(center=(SCREEN_WIDTH // 2, 180)))
-    points = font.render(f"Score  {score}", True, "white")
+    points = font.render(f"Score  {score}", True, COLOR_HUD)
     surface.blit(points, points.get_rect(center=(SCREEN_WIDTH // 2, 280)))
     if qualifies:
         shown = (initials + "_")[:3]
-        prompt = font.render(f"Initials  {shown}", True, (120, 220, 255))
+        prompt = font.render(f"Initials  {shown}", True, COLOR_BEAM_READY)
         surface.blit(prompt, prompt.get_rect(center=(SCREEN_WIDTH // 2, 360)))
-        help_line = font.render("Type 3 letters, then Enter", True, (180, 180, 180))
+        help_line = font.render("Type 3 letters, then Enter", True, COLOR_TEXT_DIM)
     else:
-        help_line = font.render("Enter returns to the menu", True, (180, 180, 180))
+        help_line = font.render("Enter returns to the menu", True, COLOR_TEXT_DIM)
     surface.blit(help_line, help_line.get_rect(center=(SCREEN_WIDTH // 2, 440)))
+
+
+def _spawn_explosion(explosions, pos):
+    explosions.append({"pos": pygame.Vector2(pos), "life": 0.35, "max": 0.35, "radius": 16})
+
+
+def _draw_explosions(surface, explosions):
+    for exp in explosions:
+        # Life counts down, so the ring grows as the burst fades. No full-screen veil.
+        grown = exp["radius"] * (1.4 + (1.0 - exp["life"] / exp["max"]))
+        pygame.draw.circle(surface, COLOR_EXPLOSION, exp["pos"], max(2, int(grown)), 2)
+
+
+def _draw_hud(surface, font, score, lives, player):
+    score_surface = font.render(f"Score  {score}", True, COLOR_HUD)
+    lives_surface = font.render(f"Lives  {lives}", True, COLOR_HUD)
+    surface.blit(score_surface, (16, 12))
+    surface.blit(lives_surface, (16, 44))
+    if player is None:
+        return
+    if player.beam_is_ready():
+        label, color = "BEAM READY", COLOR_BEAM_READY
+    elif score < 2000:
+        label, color = "BEAM 2000", COLOR_BEAM_WAIT
+    else:
+        label, color = f"BEAM {int(player.beam_energy * 100)}%", COLOR_BEAM_WAIT
+    beam_text = font.render(label, True, color)
+    surface.blit(beam_text, beam_text.get_rect(topright=(SCREEN_WIDTH - 16, 12)))
+    bar = pygame.Rect(SCREEN_WIDTH - 116, 48, 100, 8)
+    pygame.draw.rect(surface, COLOR_BEAM_WAIT, bar, 1)
+    fill = bar.inflate(0, 0)
+    fill.width = int(100 * player.beam_energy)
+    if fill.width > 0:
+        pygame.draw.rect(surface, COLOR_BEAM_READY, fill)
+
+
+def _award_split(asteroid, score):
+    play("asteroid")
+    log_event("asteroid_shot")
+    return score + asteroid.score(ASTEROID_MIN_RADIUS)
 
 
 def main():
@@ -149,8 +195,10 @@ def main():
     clock = pygame.time.Clock()
     menu = MainMenu()
     touch = TouchController()
+    backgrounds = BackgroundField()
     font = load_font(28)
     big_font = load_font(64)
+    explosions = []
 
     updatable = pygame.sprite.Group()
     drawable = pygame.sprite.Group()
@@ -215,7 +263,13 @@ def main():
             touch.clear()
 
         dest = fit_rect(screen.get_size())
-        game_surface.fill("black")
+        try:
+            game_surface.blit(backgrounds.surface(menu.background_id), (0, 0))
+        except pygame.error:
+            game_surface.fill(COLOR_BG)
+        for exp in explosions:
+            exp["life"] -= dt
+        explosions[:] = [exp for exp in explosions if exp["life"] > 0]
 
         if state == MENU:
             if not escaped:
@@ -244,9 +298,11 @@ def main():
                 menu.draw_scores(game_surface)
 
         elif state == PLAYING:
+            touch.set_style(menu.control_style)
             signals = touch.process_events(events, screen.get_size(), dest)
             if player_alive and player is not None:
                 player.touch = signals
+                player.score = score
             if not paused:
                 updatable.update(dt)
                 hit_player = False
@@ -275,12 +331,26 @@ def main():
                         continue
                     for shot in list(shots):
                         if asteroid.collides_with(shot):
-                            log_event("asteroid_shot")
-                            play("asteroid")
-                            score += asteroid.score(ASTEROID_MIN_RADIUS)
+                            score = _award_split(asteroid, score)
+                            _spawn_explosion(explosions, asteroid.position)
                             shot.kill()
                             asteroid.split()
                             break
+                if (
+                    state == PLAYING
+                    and player is not None
+                    and player.beam_fired
+                ):
+                    origin, direction, length = player.beam_segment()
+                    for asteroid in list(asteroids):
+                        if not asteroid.alive():
+                            continue
+                        if segment_hits_circle(origin, direction, length, asteroid.position, asteroid.radius):
+                            score = _award_split(asteroid, score)
+                            log_event("asteroid_beam")
+                            _spawn_explosion(explosions, asteroid.position)
+                            asteroid.split()
+                    player.beam_fired = False
                 if state == PLAYING and not player_alive and lives > 0:
                     respawn_timer -= dt
                     if respawn_timer <= 0 and player is not None:
@@ -290,10 +360,8 @@ def main():
 
             for obj in drawable:
                 obj.draw(game_surface)
-            score_surface = font.render(f"Score  {score}", True, "white")
-            lives_surface = font.render(f"Lives  {lives}", True, "white")
-            game_surface.blit(score_surface, (16, 12))
-            game_surface.blit(lives_surface, (16, 44))
+            _draw_explosions(game_surface, explosions)
+            _draw_hud(game_surface, font, score, lives, player)
             if not player_alive and lives > 0 and state == PLAYING:
                 wait = font.render(f"Respawn in {max(respawn_timer, 0):.0f}", True, "white")
                 game_surface.blit(wait, wait.get_rect(center=(SCREEN_WIDTH // 2, 48)))
