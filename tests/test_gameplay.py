@@ -18,7 +18,7 @@ from constants import (
     SCREEN_WIDTH,
 )
 from controls import TouchController
-from main import begin_round
+from main import begin_round, format_fps
 from main_menu import MainMenu, load_font
 from player import Player
 from shot import Shot
@@ -371,6 +371,146 @@ class BackgroundUnlockTests(unittest.TestCase):
             self.assertEqual(again.get_scores()[0]["name"], "ACE")
         finally:
             os.remove(handle.name)
+
+
+class TwinkleTests(unittest.TestCase):
+    def test_fps_label_includes_milliseconds(self):
+        self.assertEqual(format_fps(60, 7), "60 FPS  7 ms")
+        self.assertEqual(format_fps(60, 0), "60 FPS  <1 ms")
+    def test_only_some_stars_twinkle_and_they_ease(self):
+        import math
+        from backgrounds import BackgroundField, twinkle_brightness
+
+        field = BackgroundField()
+        self.assertEqual(field.twinkles("classic"), [])
+        for bg_id in ("starfield", "nebula", "aurora", "ember", "galaxy"):
+            stars = field.twinkles(bg_id)
+            total = field.star_count(bg_id)
+            self.assertGreater(total, 0)
+            fraction = len(stars) / total
+            self.assertGreaterEqual(fraction, 0.15)
+            self.assertLessEqual(fraction, 0.25)
+            periods = []
+            for star in stars:
+                period = math.tau / star["speed"]
+                periods.append(period)
+                self.assertGreaterEqual(period, 0.5 - 1e-9)
+                self.assertLessEqual(period, 2.0 + 1e-9)
+                self.assertIn(star["radius"], (1, 2))
+                for step in range(8):
+                    bright = twinkle_brightness(star["phase"], star["speed"], step / 60.0)
+                    self.assertGreaterEqual(bright, 0.5 - 1e-9)
+                    self.assertLessEqual(bright, 1.0 + 1e-9)
+                first = twinkle_brightness(star["phase"], star["speed"], 0.0)
+                nxt = twinkle_brightness(star["phase"], star["speed"], 1 / 60.0)
+                self.assertLess(abs(nxt - first), 0.08)
+            self.assertGreater(max(periods) - min(periods), 0.2)
+            self.assertGreater(max(star["phase"] for star in stars) - min(star["phase"] for star in stars), 0.5)
+        cached = field.surface("starfield")
+        screen = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
+        field.draw(screen, "starfield", True, 1 / 60)
+        field.draw(screen, "starfield", False, 1 / 60)
+        self.assertIs(field.surface("starfield"), cached)
+        star = field.twinkles("starfield")[-1]
+        self.assertEqual(screen.get_at(star["pos"])[:3], star["color"])
+
+    def test_twinkle_defaults_on_and_persists(self):
+        from leaderboard import LeaderboardManager
+        from options_menu import OptionsMenu
+
+        handle = tempfile.NamedTemporaryFile(suffix=".json", delete=False)
+        handle.close()
+        self.addCleanup(lambda: os.remove(handle.name) if os.path.exists(handle.name) else None)
+        board = LeaderboardManager(filename=handle.name)
+        menu = MainMenu(board)
+        self.assertTrue(menu.twinkle)
+        options = OptionsMenu(menu)
+        options._activate("toggle", "twinkle")
+        self.assertFalse(menu.twinkle)
+        self.assertFalse(MainMenu(board).twinkle)
+
+
+class OptionsStyleTests(unittest.TestCase):
+    def test_options_buttons_are_dark_and_labels_are_cached(self):
+        from widgets import _glow_label, draw_glow_button, draw_options_button
+
+        font = load_font(28, bold=True)
+        rect = pygame.Rect(10, 10, 360, 64)
+        day = pygame.Surface((400, 90))
+        day.fill((0, 0, 0))
+        draw_glow_button(day, rect, "PLAY", font)
+        self.assertGreater(day.get_at((24, 42)).r, 230)
+        night = pygame.Surface((400, 90))
+        night.fill((0, 0, 0))
+        selected = pygame.Surface((400, 90))
+        selected.fill((0, 0, 0))
+        draw_options_button(night, rect, "PLAY", font, selected=False)
+        draw_options_button(selected, rect, "PLAY", font, selected=True)
+        # Inside the edge, away from the white word, the fill stays dark.
+        idle = night.get_at((22, 42))
+        hot = selected.get_at((22, 42))
+        self.assertLess(idle.r, 40)
+        self.assertLess(idle.b, 80)
+        self.assertGreater(hot.r, idle.r)
+        self.assertGreater(hot.b, idle.b)
+        first = _glow_label(font, "TWINKLE ON", True)
+        self.assertIs(_glow_label(font, "TWINKLE ON", True), first)
+
+    def test_choice_plays_confirm_and_a_repeat_plays_the_click(self):
+        import options_menu
+        from options_menu import OptionsMenu
+
+        board = self._board()
+        menu = MainMenu(board)
+        options = OptionsMenu(menu)
+        heard = []
+        original = options_menu.play
+        options_menu.play = lambda name: heard.append(name)
+        try:
+            options._activate("difficulty", "hard")
+            options._activate("difficulty", "hard")
+            options._activate("toggle", "twinkle")
+        finally:
+            options_menu.play = original
+        self.assertEqual(heard, ["ui_confirm", "ui_tap", "ui_confirm"])
+
+    def _board(self):
+        from leaderboard import LeaderboardManager
+
+        handle = tempfile.NamedTemporaryFile(suffix=".json", delete=False)
+        handle.close()
+        self.addCleanup(lambda: os.remove(handle.name) if os.path.exists(handle.name) else None)
+        return LeaderboardManager(filename=handle.name)
+
+
+class UiSoundTests(unittest.TestCase):
+    def test_blips_are_short_quiet_and_follow_the_slider(self):
+        import array
+        from audio import UI_CONFIRM, UI_TAP, _sounds, init, set_output, synthesize_blip
+
+        self.assertGreater(UI_CONFIRM["freq"], UI_TAP["freq"])
+        self.assertGreater(UI_CONFIRM["seconds"], UI_TAP["seconds"])
+        for spec in (UI_TAP, UI_CONFIRM):
+            raw, length = synthesize_blip(
+                spec["freq"], spec["seconds"], spec["square"], spec["peak"], spec["overtone"]
+            )
+            self.assertGreaterEqual(length, 0.030)
+            self.assertLessEqual(length, 0.060)
+            samples = array.array("h")
+            samples.frombytes(raw)
+            peak = max(abs(sample) for sample in samples) / 32767
+            self.assertLess(peak, spec["peak"] + 0.02)
+            self.assertGreater(peak, 0.03)
+        init()
+        self.assertIn("ui_tap", _sounds)
+        self.assertIn("ui_confirm", _sounds)
+        set_output(0.35, False)
+        # Mixer volume is stepped, so the stored level is close to the slider, not exact.
+        self.assertAlmostEqual(_sounds["ui_tap"].get_volume(), 0.35, delta=0.02)
+        self.assertAlmostEqual(_sounds["ui_confirm"].get_volume(), 0.35, delta=0.02)
+        set_output(1.0, True)
+        self.assertEqual(_sounds["ui_tap"].get_volume(), 0.0)
+        self.assertEqual(_sounds["ui_confirm"].get_volume(), 0.0)
 
 
 class AnalogStickTests(unittest.TestCase):

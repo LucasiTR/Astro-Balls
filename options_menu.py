@@ -2,7 +2,8 @@ import pygame
 from backgrounds import BACKGROUNDS, is_unlocked
 from constants import COLOR_HUD, COLOR_TEXT_DIM, SCREEN_WIDTH
 from viewport import event_logical_pos
-from widgets import draw_glow_button
+from audio import play
+from widgets import draw_options_button
 
 # One row of big targets. Nothing here sells power.
 _DIFFICULTIES = ("easy", "medium", "hard")
@@ -30,7 +31,10 @@ class OptionsMenu:
         y += self.small.get_height() + 8
         self._background_row(y)
         y += 58 + 8
-        y = self._section(y, "DISPLAY", "toggle", [("shake", "SHAKE"), ("fps", "FPS"), ("haptics", "VIBRATE")])
+        y = self._section(
+            y, "DISPLAY", "toggle",
+            [("shake", "SHAKE"), ("fps", "FPS"), ("twinkle", "TWINKLE"), ("haptics", "VIBRATE")],
+        )
         y = self._section(y, "AUDIO", "audio", [("vol_down", "-"), ("vol_up", "+"), ("mute", "MUTE")])
         if self.confirm_reset:
             y = self._section(y, "ERASE HIGH SCORES?", "confirm", [("reset_no", "NO"), ("reset_yes", "YES, ERASE")])
@@ -80,6 +84,7 @@ class OptionsMenu:
         for event in events:
             if event.type == pygame.KEYDOWN and event.key in (pygame.K_ESCAPE, pygame.K_RETURN):
                 self.confirm_reset = False
+                play("ui_tap")
                 return "MENU"
             if event.type == pygame.MOUSEBUTTONDOWN and getattr(event, "button", 1) != 1:
                 continue
@@ -91,6 +96,7 @@ class OptionsMenu:
             point = (int(pos[0]), int(pos[1]))
             if self.back_rect.collidepoint(point):
                 self.confirm_reset = False
+                play("ui_tap")
                 return "MENU"
             for group, key, rect in self.hits:
                 if rect.collidepoint(point):
@@ -100,24 +106,31 @@ class OptionsMenu:
 
     def _activate(self, group, key):
         board = self.menu.leaderboard
+        changed = False
         if group == "difficulty":
+            changed = self.menu.difficulty != key
             self.menu.difficulty = key
             board.set_setting("difficulty", key)
         elif group == "control":
+            changed = self.menu.control_style != key
             self.menu.control_style = key
             board.set_setting("control", key)
         elif group == "joy_size":
+            changed = self.menu.joy_size != key
             self.menu.joy_size = key
             board.set_setting("joy_size", key)
         elif group == "background":
             bg = next(item for item in BACKGROUNDS if item["id"] == key)
             if is_unlocked(bg, self.menu.best_score()):
+                changed = self.menu.background_id != key
                 self.menu.background_id = key
                 board.set_setting("background", key)
         elif group == "toggle":
             self._toggle(key)
+            changed = True
         elif group == "audio":
             self._audio(key)
+            changed = True
         elif group == "reset" and key == "reset":
             # First tap only asks. Scores stay until YES.
             self.confirm_reset = True
@@ -126,9 +139,12 @@ class OptionsMenu:
             board.clear_scores()
             self.confirm_reset = False
             self._layout()
+            changed = True
         elif group == "confirm" and key == "reset_no":
             self.confirm_reset = False
             self._layout()
+        # A new choice gets the higher blip. A tap that changes nothing stays the click.
+        play("ui_confirm" if changed else "ui_tap")
 
     def _toggle(self, key):
         board = self.menu.leaderboard
@@ -138,6 +154,9 @@ class OptionsMenu:
         elif key == "fps":
             self.menu.show_fps = not self.menu.show_fps
             board.set_setting("show_fps", self.menu.show_fps)
+        elif key == "twinkle":
+            self.menu.twinkle = not self.menu.twinkle
+            board.set_setting("twinkle", self.menu.twinkle)
         elif key == "haptics":
             self.menu.haptics = not self.menu.haptics
             board.set_setting("haptics", self.menu.haptics)
@@ -169,11 +188,11 @@ class OptionsMenu:
         for group, key, rect in self.hits:
             selected = self._selected(group, key)
             label, subtitle = self._label(group, key, best)
-            draw_glow_button(
+            draw_options_button(
                 screen, rect, label, self.small if group == "background" else self.font,
                 selected=selected, subtitle=subtitle, subfont=self.small,
             )
-        draw_glow_button(screen, self.back_rect, "BACK", self.button_font, selected=False)
+        draw_options_button(screen, self.back_rect, "BACK", self.button_font, selected=False)
 
     def _caption(self, screen, y, text):
         image = self.small.render(text, True, COLOR_TEXT_DIM)
@@ -194,6 +213,8 @@ class OptionsMenu:
                 return menu.screen_shake
             if key == "fps":
                 return menu.show_fps
+            if key == "twinkle":
+                return menu.twinkle
             if key == "haptics":
                 return menu.haptics
         if group == "audio" and key == "mute":
@@ -217,6 +238,8 @@ class OptionsMenu:
                 return "SHAKE " + ("ON" if self.menu.screen_shake else "OFF"), None
             if key == "fps":
                 return "FPS " + ("ON" if self.menu.show_fps else "OFF"), None
+            if key == "twinkle":
+                return "TWINKLE " + ("ON" if self.menu.twinkle else "OFF"), None
             return "VIBRATE " + ("ON" if self.menu.haptics else "OFF"), None
         if group == "audio":
             if key == "vol_down":

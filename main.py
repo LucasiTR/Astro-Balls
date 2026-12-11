@@ -140,6 +140,17 @@ def _draw_explosions(surface, explosions):
         pygame.draw.circle(surface, COLOR_EXPLOSION, exp["pos"], max(2, int(grown)), 2)
 
 
+def format_fps(fps, frame_ms):
+    """Achieved rate, plus how long the last frame took to draw.
+
+    The milliseconds are work time, not the pause that holds the game at 60.
+    A phone that is keeping up still shows a small ms number next to 60 FPS.
+    """
+    # pygame's clock reports whole milliseconds, so a very fast frame would read 0.
+    timing = f"{int(frame_ms)} ms" if frame_ms >= 1 else "<1 ms"
+    return f"{int(fps)} FPS  {timing}"
+
+
 def _draw_hud(surface, font, score, lives, player, difficulty):
     tag = difficulty_rules(difficulty)["label"]
     score_surface = font.render(f"Score  {score}  {tag}", True, COLOR_HUD)
@@ -264,7 +275,7 @@ def main():
 
         dest = fit_rect(screen.get_size())
         try:
-            game_surface.blit(backgrounds.surface(menu.background_id), (0, 0))
+            backgrounds.draw(game_surface, menu.background_id, menu.twinkle, dt)
         except pygame.error:
             game_surface.fill(COLOR_BG)
         for exp in explosions:
@@ -385,13 +396,13 @@ def main():
                 ox = random.randint(-5, 5)
                 oy = random.randint(-4, 4)
                 snapped = game_surface.copy()
-                game_surface.blit(backgrounds.surface(menu.background_id), (0, 0))
+                backgrounds.draw(game_surface, menu.background_id, menu.twinkle, 0.0)
                 game_surface.blit(snapped, (ox, oy))
             else:
                 shake_left = 0.0
             _draw_hud(game_surface, font, score, lives, player, menu.difficulty)
             if menu.show_fps:
-                fps_text = font.render(f"{int(clock.get_fps())} FPS", True, COLOR_TEXT_DIM)
+                fps_text = font.render(format_fps(clock.get_fps(), clock.get_rawtime()), True, COLOR_TEXT_DIM)
                 game_surface.blit(fps_text, fps_text.get_rect(midtop=(SCREEN_WIDTH // 2, 8)))
             if not player_alive and lives > 0 and state == PLAYING:
                 wait = font.render(f"Respawn in {max(respawn_timer, 0):.0f}", True, COLOR_HUD)
