@@ -66,3 +66,7 @@ JOY_SMOOTH_SECONDS = 0.045
 # Share of the short screen edge. Large is about 1.6x the old 78px stick
 # and is still clamped so the base stays on screen.
 JOY_SIZE_SCALE = {"small": 0.108, "medium": 0.145, "large": 0.175}
+
+# Options screen only. Main menu and game over stay full size.
+# 0.75 is three quarters of the old Options layout, in both width and height.
+OPTIONS_UI_SCALE = 0.75

@@ -1,9 +1,18 @@
 import pygame
 from backgrounds import BACKGROUNDS, is_unlocked
-from constants import COLOR_HUD, COLOR_TEXT_DIM, SCREEN_WIDTH
+from constants import COLOR_HUD, COLOR_TEXT_DIM, OPTIONS_UI_SCALE, SCREEN_HEIGHT, SCREEN_WIDTH
+from main_menu import load_font
 from viewport import event_logical_pos
 from audio import play
 from widgets import draw_options_button
+
+
+def ui_px(value):
+    """An old Options pixel count, multiplied by OPTIONS_UI_SCALE.
+
+    Half-pixels round up (46 becomes 35, not 34) so the shrink stays even.
+    """
+    return max(1, int(value * OPTIONS_UI_SCALE + 0.5))
 
 # One row of big targets. Nothing here sells power.
 _DIFFICULTIES = ("easy", "medium", "hard")
@@ -12,25 +21,31 @@ _DIFFICULTIES = ("easy", "medium", "hard")
 class OptionsMenu:
     def __init__(self, menu):
         self.menu = menu
-        self.font = menu.font_options
-        self.small = menu.font_small
-        self.button_font = menu.font_button
+        # Own fonts at the scaled size. The menu's fonts stay full size for Play and game over.
+        self.font = load_font(ui_px(32), bold=True)
+        self.small = load_font(ui_px(22), bold=True)
+        self.button_font = load_font(ui_px(40), bold=True)
         self.confirm_reset = False
         self.hits = []
         self.back_rect = pygame.Rect(0, 0, 0, 0)
+        self.title_y = 0
+        self.note_y = 0
         self._layout()
 
     def _layout(self):
         self.hits = []
         self.captions = []
-        y = 58
+        # Same stack as before, with every gap and button run through ui_px.
+        self.title_y = ui_px(28)
+        self.note_y = ui_px(54)
+        y = ui_px(58)
         y = self._section(y, "GAME", "difficulty", [("easy", "EASY"), ("medium", "MEDIUM"), ("hard", "HARD")])
         y = self._section(y, "CONTROLS", "control", [("joystick", "JOYSTICK"), ("dpad", "D-PAD")])
         y = self._section(y, "STICK SIZE", "joy_size", [("small", "SMALL"), ("medium", "MED"), ("large", "LARGE")])
         self.captions.append((y, "GRAPHICS"))
-        y += self.small.get_height() + 8
+        y += self.small.get_height() + ui_px(8)
         self._background_row(y)
-        y += 58 + 8
+        y += ui_px(58) + ui_px(8)
         y = self._section(
             y, "DISPLAY", "toggle",
             [("shake", "SHAKE"), ("fps", "FPS"), ("twinkle", "TWINKLE"), ("haptics", "VIBRATE")],
@@ -41,24 +56,42 @@ class OptionsMenu:
         else:
             y = self._section(y, "OTHER", "reset", [("reset", "RESET SCORES")])
         # Back sits under the last row, never on top of it.
-        self.back_rect = pygame.Rect((SCREEN_WIDTH - 420) // 2, y + 4, 420, 52)
+        back_w = ui_px(420)
+        self.back_rect = pygame.Rect((SCREEN_WIDTH - back_w) // 2, y + ui_px(4), back_w, ui_px(52))
+        self._center_on_screen()
+
+    def _center_on_screen(self):
+        """Slide the scaled stack so the empty space above and below matches."""
+        title_top = self.title_y - self.button_font.get_height() // 2
+        content_h = self.back_rect.bottom - title_top
+        shift = (SCREEN_HEIGHT - content_h) // 2 - title_top
+        if shift == 0:
+            return
+        self.title_y += shift
+        self.note_y += shift
+        self.captions = [(y + shift, text) for y, text in self.captions]
+        self.hits = [(group, key, rect.move(0, shift)) for group, key, rect in self.hits]
+        self.back_rect.move_ip(0, shift)
 
     def _section(self, y, caption, group, items):
         """Caption on its own line, then the buttons. Returns the y under the row."""
         self.captions.append((y, caption))
-        button_y = y + self.small.get_height() + 6
-        height = 46
+        button_y = y + self.small.get_height() + ui_px(6)
+        height = ui_px(46)
         self._row(button_y, group, items, height)
-        return button_y + height + 4
+        return button_y + height + ui_px(4)
 
-    def _row(self, y, group, items, height=52):
-        gap = 14
+    def _row(self, y, group, items, height=None):
+        if height is None:
+            height = ui_px(52)
+        gap = ui_px(14)
         labels = [self._label(group, key, 0)[0] for key, _unused in items]
         text_width = max(self.font.size(label)[0] for label in labels)
         # Wide enough for the words, and still a large touch target.
-        needed = text_width + 36
-        max_width = (SCREEN_WIDTH - 48 - gap * (len(items) - 1)) // len(items)
-        width = min(max_width, max(needed, 150))
+        needed = text_width + ui_px(36)
+        margin = ui_px(48)
+        max_width = (SCREEN_WIDTH - margin - gap * (len(items) - 1)) // len(items)
+        width = min(max_width, max(needed, ui_px(150)))
         total = len(items) * width + (len(items) - 1) * gap
         x = (SCREEN_WIDTH - total) // 2
         for key, _label in items:
@@ -67,13 +100,14 @@ class OptionsMenu:
             x += width + gap
 
     def _background_row(self, y):
-        gap = 10
+        gap = ui_px(10)
         count = len(BACKGROUNDS)
-        width = min(168, (SCREEN_WIDTH - 48 - gap * (count - 1)) // count)
+        margin = ui_px(48)
+        width = min(ui_px(168), (SCREEN_WIDTH - margin - gap * (count - 1)) // count)
         total = count * width + (count - 1) * gap
         x = (SCREEN_WIDTH - total) // 2
         for bg in BACKGROUNDS:
-            rect = pygame.Rect(x, y, width, 58)
+            rect = pygame.Rect(x, y, width, ui_px(58))
             self.hits.append(("background", bg["id"], rect))
             x += width + gap
 
@@ -175,9 +209,9 @@ class OptionsMenu:
 
     def draw(self, screen):
         title = self.button_font.render("OPTIONS", True, COLOR_HUD)
-        screen.blit(title, title.get_rect(center=(SCREEN_WIDTH // 2, 28)))
+        screen.blit(title, title.get_rect(center=(SCREEN_WIDTH // 2, self.title_y)))
         note = self.small.render("Skill only. No shop, ads, or battle pass.", True, COLOR_TEXT_DIM)
-        screen.blit(note, note.get_rect(center=(SCREEN_WIDTH // 2, 54)))
+        screen.blit(note, note.get_rect(center=(SCREEN_WIDTH // 2, self.note_y)))
         for y, caption in self.captions:
             text = caption
             if caption == "AUDIO":

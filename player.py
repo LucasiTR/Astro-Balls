@@ -18,6 +18,34 @@ def segment_hits_circle(origin, direction, length, center, radius):
     return closest.distance_to(center) <= radius
 
 
+def axis_shifts(min_v, max_v, limit):
+    """How many screens to slide a span so the part past an edge is drawn on the other side."""
+    if limit <= 0:
+        return (0,)
+    k_min = math.floor(-max_v / limit) + 1
+    k_max = math.ceil((limit - min_v) / limit) - 1
+    if k_min > k_max:
+        return (0,)
+    return tuple(range(k_min, k_max + 1))
+
+
+def span_offsets(points):
+    """Copies of a shape that straddles an edge. (0, 0) is the real position."""
+    if not points:
+        return (pygame.Vector2(),)
+    min_x = min(point.x for point in points)
+    max_x = max(point.x for point in points)
+    min_y = min(point.y for point in points)
+    max_y = max(point.y for point in points)
+    xs = axis_shifts(min_x, max_x, constants.SCREEN_WIDTH)
+    ys = axis_shifts(min_y, max_y, constants.SCREEN_HEIGHT)
+    return tuple(
+        pygame.Vector2(kx * constants.SCREEN_WIDTH, ky * constants.SCREEN_HEIGHT)
+        for kx in xs
+        for ky in ys
+    )
+
+
 class Player(CircleShape):
     INVINCIBILITY_DURATION = 2.0
 
@@ -70,17 +98,62 @@ class Player(CircleShape):
         origin = self.position + self.facing() * self.radius
         return origin, self.facing(), constants.BEAM_LENGTH
 
+    def overlaps(self, other):
+        """Hit the real ship, and the copy drawn on the far side while it straddles an edge."""
+        reach = self.radius + other.radius
+        xs = axis_shifts(
+            self.position.x - self.radius,
+            self.position.x + self.radius,
+            constants.SCREEN_WIDTH,
+        )
+        ys = axis_shifts(
+            self.position.y - self.radius,
+            self.position.y + self.radius,
+            constants.SCREEN_HEIGHT,
+        )
+        for kx in xs:
+            for ky in ys:
+                center = pygame.Vector2(
+                    self.position.x + kx * constants.SCREEN_WIDTH,
+                    self.position.y + ky * constants.SCREEN_HEIGHT,
+                )
+                if center.distance_to(other.position) <= reach:
+                    return True
+        return False
+
+    def beam_hits(self, other):
+        """The beam uses the wrapped nose, including the copy that continues past an edge."""
+        origin, direction, length = self.beam_segment()
+        end = origin + direction * length
+        for offset in span_offsets((origin, end)):
+            if segment_hits_circle(origin + offset, direction, length, other.position, other.radius):
+                return True
+        return False
+
     def draw(self, screen: pygame.Surface) -> None:
         if self.invincible and int(self.invincible_timer * 10) % 2 == 0:
             return
-        if self.beam_timer > 0:
-            self._draw_beam(screen)
+        parts = None
+        nozzle = None
         if self.flame_level > 0.04:
-            self._draw_flame(screen)
-        pygame.draw.polygon(screen, constants.COLOR_SHIP, self.triangle(), constants.LINE_WIDTH)
+            parts, nozzle = self._flame_parts()
+        points = list(self.triangle())
+        if parts is not None:
+            for _color, shape in parts:
+                points.extend(shape)
+            points.extend(ember["pos"] for ember in self.embers)
+        # One plume, then the same pixels shifted. A second random pass would not match.
+        for offset in span_offsets(points):
+            if parts is not None:
+                self._draw_flame(screen, offset, parts, nozzle)
+            pygame.draw.polygon(screen, constants.COLOR_SHIP, self.triangle(offset), constants.LINE_WIDTH)
+        if self.beam_timer > 0:
+            origin, direction, length = self.beam_segment()
+            end = origin + direction * length
+            for offset in span_offsets((origin, end)):
+                self._draw_beam(screen, offset)
 
-    def _draw_flame(self, screen):
-        # Plume first, then the original tiny orange dot on top of the nozzle.
+    def _flame_parts(self):
         forward = self.facing()
         right = pygame.Vector2(-forward.y, forward.x)
         nozzle = self.position - forward * (self.radius + 4)
@@ -90,19 +163,31 @@ class Player(CircleShape):
             (constants.COLOR_FLAME, 0.72, 4.2),
             ((255, 244, 210), 0.42, 2.0),
         )
+        parts = []
         for color, length_scale, half_width in layers:
             length = reach * length_scale * random.uniform(0.82, 1.12)
             wide = half_width * self.flame_level * random.uniform(0.75, 1.2)
             tip = nozzle - forward * length + right * random.uniform(-wide, wide) * 0.4
             left = nozzle + right * wide - forward * length * 0.15
             right_pt = nozzle - right * wide - forward * length * 0.2
-            pygame.draw.polygon(screen, color, (left, tip, right_pt))
-        for ember in self.embers:
-            pygame.draw.circle(screen, constants.COLOR_FLAME, ember["pos"], max(1, int(ember["life"] * 3)))
-        pygame.draw.circle(screen, constants.COLOR_FLAME, nozzle, 5)
+            parts.append((color, (left, tip, right_pt)))
+        return parts, nozzle
 
-    def _draw_beam(self, screen):
+    def _draw_flame(self, screen, offset, parts, nozzle):
+        # Plume first, then the original tiny orange dot on top of the nozzle.
+        for color, shape in parts:
+            pygame.draw.polygon(screen, color, [point + offset for point in shape])
+        for ember in self.embers:
+            pygame.draw.circle(
+                screen, constants.COLOR_FLAME, ember["pos"] + offset, max(1, int(ember["life"] * 3))
+            )
+        pygame.draw.circle(screen, constants.COLOR_FLAME, nozzle + offset, 5)
+
+    def _draw_beam(self, screen, offset=None):
+        if offset is None:
+            offset = pygame.Vector2()
         origin, direction, length = self.beam_segment()
+        origin = origin + offset
         end = origin + direction * length
         pygame.draw.line(screen, constants.COLOR_BEAM, origin, end, 6)
         pygame.draw.line(screen, constants.COLOR_BEAM_CORE, origin, end, 2)
@@ -169,10 +254,33 @@ class Player(CircleShape):
         self._update_flame(dt)
         self._clamp_speed()
         self.position += self.velocity * dt
+        # The old ship flew off and stayed off. Wrapping keeps the same velocity.
+        self._wrap_to_screen()
 
         if self.beam_energy < 1.0:
             self.beam_energy = min(1.0, self.beam_energy + dt / constants.BEAM_RECHARGE_SECONDS)
         self._handle_weapons(keys, touch)
+
+    def _wrap_to_screen(self):
+        """Center comes back on the opposite edge. x and y wrap on their own.
+
+        A jump of several screens still lands in the right place. Velocity,
+        heading, and drift are not touched. Embers take the same jump so the
+        plume stays on the nozzle instead of stretching across the frame.
+        """
+        width = constants.SCREEN_WIDTH
+        height = constants.SCREEN_HEIGHT
+        raw_x = self.position.x
+        raw_y = self.position.y
+        self.position.x = raw_x % width
+        self.position.y = raw_y % height
+        dx = self.position.x - raw_x
+        dy = self.position.y - raw_y
+        if dx == 0.0 and dy == 0.0:
+            return
+        for ember in self.embers:
+            ember["pos"].x += dx
+            ember["pos"].y += dy
 
     def _update_flame(self, dt):
         # Rises with the throttle and dies in a fraction of a second after release.
@@ -267,10 +375,11 @@ class Player(CircleShape):
         if want_shot:
             self.shoot()
 
-    def triangle(self) -> list[pygame.Vector2]:
+    def triangle(self, offset=None) -> list[pygame.Vector2]:
         forward = self.facing()
         right = pygame.Vector2(0, 1).rotate(self.rotation + 90) * self.radius / 1.5
-        a = self.position + forward * self.radius
-        b = self.position - forward * self.radius - right
-        c = self.position - forward * self.radius + right
+        base = self.position if offset is None else self.position + offset
+        a = base + forward * self.radius
+        b = base - forward * self.radius - right
+        c = base - forward * self.radius + right
         return [a, b, c]

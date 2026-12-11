@@ -430,6 +430,86 @@ class TwinkleTests(unittest.TestCase):
         self.assertFalse(MainMenu(board).twinkle)
 
 
+class ShipWrapTests(unittest.TestCase):
+    def _ship(self, x, y, velocity):
+        player = Player(x, y)
+        player.invincible = False
+        player.velocity = pygame.Vector2(velocity)
+        player.rotation = 37
+        return player
+
+    def test_wraps_each_edge_each_corner_and_keeps_velocity(self):
+        width, height = SCREEN_WIDTH, SCREEN_HEIGHT
+        cases = (
+            (-12, height / 2, (width - 12, height / 2)),
+            (width + 12, height / 2, (12, height / 2)),
+            (width / 2, -12, (width / 2, height - 12)),
+            (width / 2, height + 12, (width / 2, 12)),
+            (-4, -9, (width - 4, height - 9)),
+            (width + 4, -9, (4, height - 9)),
+            (-4, height + 9, (width - 4, 9)),
+            (width + 4, height + 9, (4, 9)),
+        )
+        drift = pygame.Vector2(-180, 95)
+        for x, y, expected in cases:
+            player = self._ship(x, y, drift)
+            player.embers = [{"pos": pygame.Vector2(x - 6, y + 3), "life": 0.12, "speed": 40}]
+            player._wrap_to_screen()
+            self.assertAlmostEqual(player.position.x, expected[0], places=5)
+            self.assertAlmostEqual(player.position.y, expected[1], places=5)
+            self.assertEqual(tuple(player.velocity), tuple(drift))
+            self.assertEqual(player.rotation, 37)
+            # The ember jumps with the ship, so the plume stays a few pixels long.
+            ember = player.embers[0]["pos"]
+            self.assertLess(abs(ember.x - player.position.x), 40)
+            self.assertLess(abs(ember.y - player.position.y), 40)
+
+    def test_high_speed_wraps_more_than_one_screen_and_update_crosses_an_edge(self):
+        width, height = SCREEN_WIDTH, SCREEN_HEIGHT
+        player = self._ship(-2.5 * width, -1.5 * height, (900, -700))
+        player._wrap_to_screen()
+        self.assertEqual(tuple(player.velocity), (900, -700))
+        self.assertAlmostEqual(player.position.x, (-2.5 * width) % width)
+        self.assertAlmostEqual(player.position.y, (-1.5 * height) % height)
+        self.assertGreaterEqual(player.position.x, 0)
+        self.assertLess(player.position.x, width)
+        self.assertGreaterEqual(player.position.y, 0)
+        self.assertLess(player.position.y, height)
+
+        moving = self._ship(4, height / 2, (-280, 40))
+        moving.embers = [{"pos": pygame.Vector2(1, height / 2), "life": 0.2, "speed": 20}]
+        moving.flame_level = 1.0
+        before = moving.velocity.x
+        moving.update(0.05)
+        self.assertGreater(moving.position.x, width - 80)
+        self.assertLess(moving.velocity.x, 0)
+        self.assertLess(abs(moving.velocity.x), abs(before) + 1)
+        ember = moving.embers[0]["pos"]
+        gap_x = min(abs(ember.x - moving.position.x), width - abs(ember.x - moving.position.x))
+        self.assertLess(gap_x, 80)
+        parts, nozzle = moving._flame_parts()
+        for _color, shape in parts:
+            for point in shape:
+                self.assertLess(point.distance_to(nozzle), 120)
+
+    def test_ghost_collision_and_beam_follow_the_wrap(self):
+        from asteroid import Asteroid
+
+        Asteroid.containers = pygame.sprite.Group()
+        ship = self._ship(6, SCREEN_HEIGHT / 2, (0, 0))
+        across = Asteroid(SCREEN_WIDTH - 6, SCREEN_HEIGHT / 2, 20)
+        middle = Asteroid(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, 20)
+        self.assertTrue(ship.overlaps(across))
+        self.assertFalse(ship.overlaps(middle))
+        ship.position = pygame.Vector2(SCREEN_WIDTH - 10, 40)
+        # Rotation -90 points the nose to the right, so the beam leaves that edge.
+        ship.rotation = -90
+        rock = Asteroid(30, 40, 18)
+        self.assertTrue(ship.beam_hits(rock))
+        origin, _direction, _length = ship.beam_segment()
+        self.assertLess(origin.distance_to(ship.position), ship.radius + 1)
+
+
 class OptionsStyleTests(unittest.TestCase):
     def test_options_buttons_are_dark_and_labels_are_cached(self):
         from widgets import _glow_label, draw_glow_button, draw_options_button
@@ -455,6 +535,30 @@ class OptionsStyleTests(unittest.TestCase):
         self.assertGreater(hot.b, idle.b)
         first = _glow_label(font, "TWINKLE ON", True)
         self.assertIs(_glow_label(font, "TWINKLE ON", True), first)
+
+    def test_options_layout_is_three_quarters_and_centered(self):
+        from constants import OPTIONS_UI_SCALE
+        from main_menu import main_menu_rects
+        from options_menu import OptionsMenu, ui_px
+
+        self.assertEqual(OPTIONS_UI_SCALE, 0.75)
+        self.assertEqual(main_menu_rects()["play"].height, 78)
+        options = OptionsMenu(MainMenu(self._board()))
+        heights = [rect.height for _group, _key, rect in options.hits]
+        heights.append(options.back_rect.height)
+        self.assertEqual(min(heights), ui_px(46))
+        # On a 1080p screen the 720-tall playfield is scaled by 1.5.
+        self.assertGreaterEqual(min(heights) * (1080 / 720), 44)
+        title_top = options.title_y - options.button_font.get_height() // 2
+        self.assertAlmostEqual(title_top, SCREEN_HEIGHT - options.back_rect.bottom, delta=2)
+        rows = {}
+        for _group, _key, rect in options.hits:
+            rows.setdefault(rect.y, []).append(rect)
+        for rects in rows.values():
+            left = min(rect.left for rect in rects)
+            right = max(rect.right for rect in rects)
+            self.assertAlmostEqual((left + right) / 2, SCREEN_WIDTH / 2, delta=1)
+        self.assertAlmostEqual(options.back_rect.centerx, SCREEN_WIDTH / 2, delta=1)
 
     def test_choice_plays_confirm_and_a_repeat_plays_the_click(self):
         import options_menu

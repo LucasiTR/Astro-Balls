@@ -27,7 +27,7 @@ from haptics import pulse as haptic_pulse
 from logger import log_event, log_state
 from main_menu import MainMenu, load_font, main_menu_rects
 from options_menu import OptionsMenu
-from player import Player, segment_hits_circle
+from player import Player
 from shot import Shot
 from viewport import fit_rect, present
 
@@ -336,7 +336,7 @@ def main():
                         and not hit_player
                         and player is not None
                         and not player.invincible
-                        and asteroid.collides_with(player)
+                        and player.overlaps(asteroid)
                     ):
                         hit_player = True
                         play("explosion")
@@ -371,11 +371,10 @@ def main():
                     and player is not None
                     and player.beam_fired
                 ):
-                    origin, direction, length = player.beam_segment()
                     for asteroid in list(asteroids):
                         if not asteroid.alive():
                             continue
-                        if segment_hits_circle(origin, direction, length, asteroid.position, asteroid.radius):
+                        if player.beam_hits(asteroid):
                             score = _award_split(asteroid, score)
                             log_event("asteroid_beam")
                             _spawn_explosion(explosions, asteroid.position)
