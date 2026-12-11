@@ -19,7 +19,7 @@ from constants import (
 )
 from controls import TouchController
 from main import begin_round
-from main_menu import MainMenu
+from main_menu import MainMenu, load_font
 from player import Player
 from shot import Shot
 from viewport import event_logical_pos, fit_rect
@@ -359,6 +359,96 @@ class BackgroundUnlockTests(unittest.TestCase):
             self.assertEqual(again.get_scores()[0]["name"], "ACE")
         finally:
             os.remove(handle.name)
+
+
+class OptionsAndGameOverTests(unittest.TestCase):
+    def _board(self):
+        from leaderboard import LeaderboardManager
+
+        handle = tempfile.NamedTemporaryFile(suffix=".json", delete=False)
+        handle.close()
+        self.addCleanup(lambda: os.remove(handle.name) if os.path.exists(handle.name) else None)
+        return LeaderboardManager(filename=handle.name)
+
+    def test_settings_persist_and_load(self):
+        from options_menu import OptionsMenu
+
+        board = self._board()
+        menu = MainMenu(board)
+        options = OptionsMenu(menu)
+        window = (SCREEN_WIDTH, SCREEN_HEIGHT)
+        dest = fit_rect(window)
+        hard = next(rect for group, key, rect in options.hits if key == "hard")
+        options.handle(
+            [pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=hard.center, button=1)],
+            window,
+            dest,
+        )
+        self.assertEqual(menu.difficulty, "hard")
+        again = MainMenu(board)
+        self.assertEqual(again.difficulty, "hard")
+        self.assertEqual(again.leaderboard.get_setting("difficulty", "medium"), "hard")
+
+    def test_difficulty_changes_spawn_params(self):
+        from difficulty import apply_to_field, difficulty_rules
+
+        easy = difficulty_rules("easy")
+        medium = difficulty_rules("medium")
+        hard = difficulty_rules("hard")
+        self.assertEqual(medium["spawn_rate"], 0.8)
+        self.assertEqual(medium["speed_min"], 40)
+        self.assertEqual(medium["speed_max"], 100)
+        self.assertEqual(medium["lives"], 3)
+        self.assertGreater(easy["spawn_rate"], medium["spawn_rate"])
+        self.assertLess(hard["spawn_rate"], medium["spawn_rate"])
+        self.assertGreater(hard["speed_min"], medium["speed_min"])
+        field = AsteroidField.__new__(AsteroidField)
+        apply_to_field(field, "hard")
+        self.assertEqual(field.spawn_rate, hard["spawn_rate"])
+        self.assertEqual(field.speed_max, hard["speed_max"])
+
+    def test_reset_requires_confirmation(self):
+        from options_menu import OptionsMenu
+
+        board = self._board()
+        board.add_score("ace", 40, "easy")
+        board.set_setting("difficulty", "hard")
+        menu = MainMenu(board)
+        options = OptionsMenu(menu)
+        options._activate("reset", "reset")
+        self.assertTrue(options.confirm_reset)
+        self.assertEqual(len(board.get_scores()), 1)
+        options._activate("confirm", "reset_yes")
+        self.assertEqual(board.get_scores(), [])
+        self.assertEqual(board.get_setting("difficulty", "medium"), "hard")
+        self.assertFalse(options.confirm_reset)
+
+    def test_game_over_returns_to_the_menu(self):
+        from game_over import GameOverScreen
+
+        screen = GameOverScreen(load_font(28, bold=True), load_font(48, bold=True), load_font(32, bold=True))
+        window = (SCREEN_WIDTH, SCREEN_HEIGHT)
+        dest = fit_rect(window)
+        for qualifies in (False, True):
+            screen.begin(1800 if qualifies else 15, qualifies)
+            action = screen.handle(
+                [pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=screen.menu_rect.center, button=1)],
+                window,
+                dest,
+            )
+            self.assertEqual(action, "menu")
+            self.assertEqual("MENU", "MENU" if action == "menu" else "GAME_OVER")
+            if qualifies:
+                self.assertEqual(screen.name_to_save(), "PLY")
+        screen.begin(20, False)
+        self.assertEqual(screen.handle([], window, dest, escaped=True), "menu")
+        screen.begin(9000, True)
+        entered = screen.handle(
+            [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode="", scancode=0)],
+            window,
+            dest,
+        )
+        self.assertEqual(entered, "menu")
 
 
 class MenuTests(unittest.TestCase):

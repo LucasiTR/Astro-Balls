@@ -1,10 +1,12 @@
 import os
+import random
 
 import pygame
 from asteroid import Asteroid
 from asteroidfield import AsteroidField
 from audio import init as init_audio
 from audio import play
+from audio import set_output
 from backgrounds import BackgroundField
 from constants import (
     ASTEROID_MIN_RADIUS,
@@ -19,13 +21,18 @@ from constants import (
     SCREEN_WIDTH,
 )
 from controls import TouchController
+from difficulty import apply_to_field, difficulty_rules
+from game_over import GameOverScreen
+from haptics import pulse as haptic_pulse
 from logger import log_event, log_state
-from main_menu import MainMenu, load_font
+from main_menu import MainMenu, load_font, main_menu_rects
+from options_menu import OptionsMenu
 from player import Player, segment_hits_circle
 from shot import Shot
 from viewport import fit_rect, present
 
 MENU = "MENU"
+OPTIONS = "OPTIONS"
 PLAYING = "PLAYING"
 SCORES = "SCORES"
 GAME_OVER = "GAME_OVER"
@@ -36,7 +43,7 @@ def is_android_device() -> bool:
     return "ANDROID_ARGUMENT" in os.environ or "ANDROID_PRIVATE" in os.environ
 
 
-def begin_round(updatable, drawable, shots, asteroids):
+def begin_round(updatable, drawable, shots, asteroids, difficulty="medium"):
     """Build a fresh board. Containers have to be real groups before the sprites are created."""
     updatable.empty()
     drawable.empty()
@@ -47,7 +54,8 @@ def begin_round(updatable, drawable, shots, asteroids):
     Asteroid.containers = (asteroids, updatable, drawable)
     AsteroidField.containers = updatable
     player = Player(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2)
-    AsteroidField()
+    field = AsteroidField()
+    apply_to_field(field, difficulty)
     return player
 
 
@@ -72,7 +80,7 @@ def _post_demo_events(frame, state):
     if os.environ.get("ASTRO_DEMO") != "1":
         return
     if state == MENU and frame == 8:
-        play_button = (SCREEN_WIDTH // 2 - 160, SCREEN_HEIGHT // 2 + 40)
+        play_button = main_menu_rects()["play"].center
         pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=play_button, button=1))
     if state == PLAYING and frame == 12:
         # Up and to the right of the stick: turn right and thrust. Held until a button-up.
@@ -121,21 +129,6 @@ def _foreground_event(event) -> bool:
     return any(event.type == getattr(pygame, name) for name in names if hasattr(pygame, name))
 
 
-def _draw_game_over(surface, font, big_font, score, initials, qualifies):
-    title = big_font.render("GAME OVER", True, COLOR_HUD)
-    surface.blit(title, title.get_rect(center=(SCREEN_WIDTH // 2, 180)))
-    points = font.render(f"Score  {score}", True, COLOR_HUD)
-    surface.blit(points, points.get_rect(center=(SCREEN_WIDTH // 2, 280)))
-    if qualifies:
-        shown = (initials + "_")[:3]
-        prompt = font.render(f"Initials  {shown}", True, COLOR_BEAM_READY)
-        surface.blit(prompt, prompt.get_rect(center=(SCREEN_WIDTH // 2, 360)))
-        help_line = font.render("Type 3 letters, then Enter", True, COLOR_TEXT_DIM)
-    else:
-        help_line = font.render("Enter returns to the menu", True, COLOR_TEXT_DIM)
-    surface.blit(help_line, help_line.get_rect(center=(SCREEN_WIDTH // 2, 440)))
-
-
 def _spawn_explosion(explosions, pos):
     explosions.append({"pos": pygame.Vector2(pos), "life": 0.35, "max": 0.35, "radius": 16})
 
@@ -147,8 +140,9 @@ def _draw_explosions(surface, explosions):
         pygame.draw.circle(surface, COLOR_EXPLOSION, exp["pos"], max(2, int(grown)), 2)
 
 
-def _draw_hud(surface, font, score, lives, player):
-    score_surface = font.render(f"Score  {score}", True, COLOR_HUD)
+def _draw_hud(surface, font, score, lives, player, difficulty):
+    tag = difficulty_rules(difficulty)["label"]
+    score_surface = font.render(f"Score  {score}  {tag}", True, COLOR_HUD)
     lives_surface = font.render(f"Lives  {lives}", True, COLOR_HUD)
     surface.blit(score_surface, (16, 12))
     surface.blit(lives_surface, (16, 44))
@@ -194,11 +188,14 @@ def main():
     game_surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
     clock = pygame.time.Clock()
     menu = MainMenu()
+    options = OptionsMenu(menu)
+    game_over = GameOverScreen(load_font(28, bold=True), load_font(64, bold=True), menu.font_button)
     touch = TouchController()
     backgrounds = BackgroundField()
-    font = load_font(28)
-    big_font = load_font(64)
+    font = load_font(28, bold=True)
     explosions = []
+    shake_left = 0.0
+    set_output(menu.sfx_volume, menu.muted)
 
     updatable = pygame.sprite.Group()
     drawable = pygame.sprite.Group()
@@ -208,11 +205,9 @@ def main():
     state = MENU
     player = None
     score = 0
-    lives = 3
+    lives = difficulty_rules(menu.difficulty)["lives"]
     respawn_timer = 0.0
     player_alive = False
-    initials = ""
-    qualifies = False
     paused = False
     fullscreen = is_android_device()
     dt = 0.0
@@ -256,9 +251,14 @@ def main():
                 escaped = True
         if quit_game:
             return stats
-        if escaped:
+        if escaped and state != GAME_OVER:
+            # Game over handles Back itself so a high score can still be saved.
             if state == MENU:
                 return stats
+            if state == OPTIONS:
+                options.confirm_reset = False
+                options._layout()
+                set_output(menu.sfx_volume, menu.muted)
             state = MENU
             touch.clear()
 
@@ -275,17 +275,29 @@ def main():
             if not escaped:
                 choice = menu.process_events(events, screen.get_size(), dest)
                 if choice == PLAYING:
-                    player = begin_round(updatable, drawable, shots, asteroids)
+                    player = begin_round(updatable, drawable, shots, asteroids, menu.difficulty)
                     score = 0
-                    lives = 3
+                    lives = difficulty_rules(menu.difficulty)["lives"]
                     respawn_timer = 0.0
                     player_alive = True
+                    explosions.clear()
                     touch.clear()
                     state = PLAYING
                 elif choice == SCORES:
                     state = SCORES
+                elif choice == OPTIONS:
+                    state = OPTIONS
             if state == MENU:
                 menu.draw(game_surface)
+
+        elif state == OPTIONS:
+            if not escaped:
+                choice = options.handle(events, screen.get_size(), dest, escaped=False)
+                if choice == MENU:
+                    set_output(menu.sfx_volume, menu.muted)
+                    state = MENU
+            if state == OPTIONS:
+                options.draw(game_surface)
 
         elif state == SCORES:
             if not escaped:
@@ -316,6 +328,10 @@ def main():
                     ):
                         hit_player = True
                         play("explosion")
+                        if menu.haptics:
+                            haptic_pulse(50)
+                        if menu.screen_shake:
+                            shake_left = 0.22
                         lives -= 1
                         log_event("player_hit", lives=lives, score=score)
                         player.kill()
@@ -323,7 +339,7 @@ def main():
                         if lives <= 0:
                             log_event("game_over", score=score)
                             qualifies = menu.leaderboard.is_high_score(score)
-                            initials = ""
+                            game_over.begin(score, qualifies)
                             state = GAME_OVER
                         else:
                             respawn_timer = PLAYER_RESPAWN_SECONDS
@@ -333,6 +349,8 @@ def main():
                         if asteroid.collides_with(shot):
                             score = _award_split(asteroid, score)
                             _spawn_explosion(explosions, asteroid.position)
+                            if menu.screen_shake:
+                                shake_left = 0.12
                             shot.kill()
                             asteroid.split()
                             break
@@ -361,7 +379,19 @@ def main():
             for obj in drawable:
                 obj.draw(game_surface)
             _draw_explosions(game_surface, explosions)
-            _draw_hud(game_surface, font, score, lives, player)
+            if shake_left > 0 and menu.screen_shake:
+                shake_left = max(0.0, shake_left - dt)
+                ox = random.randint(-5, 5)
+                oy = random.randint(-4, 4)
+                snapped = game_surface.copy()
+                game_surface.blit(backgrounds.surface(menu.background_id), (0, 0))
+                game_surface.blit(snapped, (ox, oy))
+            else:
+                shake_left = 0.0
+            _draw_hud(game_surface, font, score, lives, player, menu.difficulty)
+            if menu.show_fps:
+                fps_text = font.render(f"{int(clock.get_fps())} FPS", True, COLOR_TEXT_DIM)
+                game_surface.blit(fps_text, fps_text.get_rect(midtop=(SCREEN_WIDTH // 2, 8)))
             if not player_alive and lives > 0 and state == PLAYING:
                 wait = font.render(f"Respawn in {max(respawn_timer, 0):.0f}", True, "white")
                 game_surface.blit(wait, wait.get_rect(center=(SCREEN_WIDTH // 2, 48)))
@@ -375,20 +405,36 @@ def main():
                     stats["moved"] = True
 
         elif state == GAME_OVER:
-            if not escaped:
-                for event in events:
-                    if event.type != pygame.KEYDOWN:
-                        continue
-                    if event.key == pygame.K_RETURN:
-                        if qualifies:
-                            menu.leaderboard.add_score(initials or "PLY", score)
-                        state = MENU
-                    elif event.key == pygame.K_BACKSPACE:
-                        initials = initials[:-1]
-                    elif event.unicode and event.unicode.isalnum() and len(initials) < 3:
-                        initials += event.unicode.upper()
+            # Touch, Enter, Escape, and the Android back key can all leave.
+            # Nothing here waits on a keyboard that a phone does not have.
+            action = game_over.handle(events, screen.get_size(), dest, escaped=escaped)
+            if action in ("menu", "again"):
+                if game_over.qualifies and not game_over.saved:
+                    menu.leaderboard.add_score(
+                        game_over.name_to_save(), score, menu.difficulty
+                    )
+                    game_over.saved = True
+                if action == "again":
+                    player = begin_round(updatable, drawable, shots, asteroids, menu.difficulty)
+                    score = 0
+                    lives = difficulty_rules(menu.difficulty)["lives"]
+                    respawn_timer = 0.0
+                    player_alive = True
+                    explosions.clear()
+                    touch.clear()
+                    state = PLAYING
+                else:
+                    updatable.empty()
+                    drawable.empty()
+                    shots.empty()
+                    asteroids.empty()
+                    explosions.clear()
+                    player = None
+                    player_alive = False
+                    touch.clear()
+                    state = MENU
             if state == GAME_OVER:
-                _draw_game_over(game_surface, font, big_font, score, initials, qualifies)
+                game_over.draw(game_surface)
 
         present(screen, game_surface, dest)
         if frame == 3:

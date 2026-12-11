@@ -36,3 +36,10 @@ def play(name: str) -> None:
     sound = _sounds.get(name)
     if sound is not None:
         sound.play()
+
+
+def set_output(volume: float, muted: bool) -> None:
+    """There is no music track, so this is the sound-effect level."""
+    level = 0.0 if muted else max(0.0, min(1.0, float(volume)))
+    for sound in _sounds.values():
+        sound.set_volume(level)

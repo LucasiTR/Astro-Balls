@@ -65,13 +65,14 @@ class LeaderboardManager:
             return True
         return score > scores_list[-1].get("score", 0)
 
-    def add_score(self, name, score):
+    def add_score(self, name, score, difficulty="medium"):
         """Inserts record entries, handles sort positioning updates, and truncates excess rows."""
         today_str = datetime.date.today().isoformat()
         new_entry = {
             "name": str(name).upper()[:3],
             "score": int(score),
             "date": today_str,
+            "difficulty": str(difficulty),
         }
         self.data["scores"].append(new_entry)
         self.data["scores"].sort(key=lambda entry: entry["score"], reverse=True)
@@ -89,6 +90,11 @@ class LeaderboardManager:
         if not scores:
             return 0
         return int(scores[0].get("score", 0))
+
+    def clear_scores(self):
+        """Drop the board. Settings in the same file stay put."""
+        self.data["scores"] = []
+        self.save_scores()
 
     def get_setting(self, key, default):
         settings = self.data.get("settings")
