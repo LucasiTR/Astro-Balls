@@ -10,6 +10,12 @@ from audio import set_output
 from backgrounds import BackgroundField
 from constants import (
     ASTEROID_MIN_RADIUS,
+    COLOR_BG,
+    COLOR_BEAM_READY,
+    COLOR_BEAM_WAIT,
+    COLOR_EXPLOSION,
+    COLOR_HUD,
+    COLOR_TEXT_DIM,
     PLAYER_RESPAWN_SECONDS,
     SCREEN_HEIGHT,
     SCREEN_WIDTH,
@@ -131,31 +137,31 @@ def _draw_explosions(surface, explosions):
     for exp in explosions:
         # Life counts down, so the ring grows as the burst fades. No full-screen veil.
         grown = exp["radius"] * (1.4 + (1.0 - exp["life"] / exp["max"]))
-        pygame.draw.circle(surface, "white", exp["pos"], max(2, int(grown)), 2)
+        pygame.draw.circle(surface, COLOR_EXPLOSION, exp["pos"], max(2, int(grown)), 2)
 
 
 def _draw_hud(surface, font, score, lives, player, difficulty):
     tag = difficulty_rules(difficulty)["label"]
-    score_surface = font.render(f"Score  {score}  {tag}", True, "white")
-    lives_surface = font.render(f"Lives  {lives}", True, "white")
+    score_surface = font.render(f"Score  {score}  {tag}", True, COLOR_HUD)
+    lives_surface = font.render(f"Lives  {lives}", True, COLOR_HUD)
     surface.blit(score_surface, (16, 12))
     surface.blit(lives_surface, (16, 44))
     if player is None:
         return
     if player.beam_is_ready():
-        label, color = "BEAM READY", "white"
+        label, color = "BEAM READY", COLOR_BEAM_READY
     elif score < 2000:
-        label, color = "BEAM 2000", (180, 180, 180)
+        label, color = "BEAM 2000", COLOR_BEAM_WAIT
     else:
-        label, color = f"BEAM {int(player.beam_energy * 100)}%", (180, 180, 180)
+        label, color = f"BEAM {int(player.beam_energy * 100)}%", COLOR_BEAM_WAIT
     beam_text = font.render(label, True, color)
     surface.blit(beam_text, beam_text.get_rect(topright=(SCREEN_WIDTH - 16, 12)))
     bar = pygame.Rect(SCREEN_WIDTH - 116, 48, 100, 8)
-    pygame.draw.rect(surface, (180, 180, 180), bar, 1)
+    pygame.draw.rect(surface, COLOR_BEAM_WAIT, bar, 1)
     fill = bar.inflate(0, 0)
     fill.width = int(100 * player.beam_energy)
     if fill.width > 0:
-        pygame.draw.rect(surface, "white", fill)
+        pygame.draw.rect(surface, COLOR_BEAM_READY, fill)
 
 
 def _award_split(asteroid, score):
@@ -260,7 +266,7 @@ def main():
         try:
             game_surface.blit(backgrounds.surface(menu.background_id), (0, 0))
         except pygame.error:
-            game_surface.fill("black")
+            game_surface.fill(COLOR_BG)
         for exp in explosions:
             exp["life"] -= dt
         explosions[:] = [exp for exp in explosions if exp["life"] > 0]
@@ -385,10 +391,10 @@ def main():
                 shake_left = 0.0
             _draw_hud(game_surface, font, score, lives, player, menu.difficulty)
             if menu.show_fps:
-                fps_text = font.render(f"{int(clock.get_fps())} FPS", True, "white")
+                fps_text = font.render(f"{int(clock.get_fps())} FPS", True, COLOR_TEXT_DIM)
                 game_surface.blit(fps_text, fps_text.get_rect(midtop=(SCREEN_WIDTH // 2, 8)))
             if not player_alive and lives > 0 and state == PLAYING:
-                wait = font.render(f"Respawn in {max(respawn_timer, 0):.0f}", True, "white")
+                wait = font.render(f"Respawn in {max(respawn_timer, 0):.0f}", True, COLOR_HUD)
                 game_surface.blit(wait, wait.get_rect(center=(SCREEN_WIDTH // 2, 48)))
             touch.draw(game_surface)
             stats["score"] = score

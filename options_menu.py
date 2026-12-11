@@ -1,6 +1,6 @@
 import pygame
 from backgrounds import BACKGROUNDS, is_unlocked
-from constants import SCREEN_WIDTH
+from constants import COLOR_HUD, COLOR_TEXT_DIM, SCREEN_WIDTH
 from viewport import event_logical_pos
 from widgets import draw_glow_button
 
@@ -155,9 +155,9 @@ class OptionsMenu:
         self.menu.leaderboard.set_setting("sfx_volume", self.menu.sfx_volume)
 
     def draw(self, screen):
-        title = self.button_font.render("OPTIONS", True, "white")
+        title = self.button_font.render("OPTIONS", True, COLOR_HUD)
         screen.blit(title, title.get_rect(center=(SCREEN_WIDTH // 2, 28)))
-        note = self.small.render("Skill only. No shop, ads, or battle pass.", True, (180, 180, 180))
+        note = self.small.render("Skill only. No shop, ads, or battle pass.", True, COLOR_TEXT_DIM)
         screen.blit(note, note.get_rect(center=(SCREEN_WIDTH // 2, 54)))
         for y, caption in self.captions:
             text = caption
@@ -176,7 +176,7 @@ class OptionsMenu:
         draw_glow_button(screen, self.back_rect, "BACK", self.button_font, selected=False)
 
     def _caption(self, screen, y, text):
-        image = self.small.render(text, True, (180, 180, 180))
+        image = self.small.render(text, True, COLOR_TEXT_DIM)
         screen.blit(image, image.get_rect(midtop=(SCREEN_WIDTH // 2, y)))
 
     def _selected(self, group, key):

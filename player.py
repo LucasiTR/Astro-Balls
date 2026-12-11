@@ -68,12 +68,20 @@ class Player(CircleShape):
             return
         if self.beam_timer > 0:
             self._draw_beam(screen)
-        pygame.draw.polygon(screen, "white", self.triangle(), constants.LINE_WIDTH)
+        if self.thrusting:
+            self._draw_flame(screen)
+        pygame.draw.polygon(screen, constants.COLOR_SHIP, self.triangle(), constants.LINE_WIDTH)
+
+    def _draw_flame(self, screen):
+        forward = self.facing()
+        tail = self.position - forward * (self.radius + 10)
+        pygame.draw.circle(screen, constants.COLOR_FLAME, tail, 5)
 
     def _draw_beam(self, screen):
         origin, direction, length = self.beam_segment()
         end = origin + direction * length
-        pygame.draw.line(screen, "white", origin, end, constants.LINE_WIDTH)
+        pygame.draw.line(screen, constants.COLOR_BEAM, origin, end, 6)
+        pygame.draw.line(screen, constants.COLOR_BEAM_CORE, origin, end, 2)
 
     def rotate(self, dt: float) -> None:
         self.rotation += constants.PLAYER_TURN_SPEED * dt

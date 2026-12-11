@@ -2,7 +2,15 @@ import math
 
 import pygame
 from analog_stick import radius_for_size, stick_heading, stick_thrust
-from constants import JOY_DEADZONE, JOY_SMOOTH_SECONDS, SCREEN_HEIGHT, SCREEN_WIDTH
+from constants import (
+    COLOR_FLAME,
+    COLOR_SHIP,
+    COLOR_TEXT_DIM,
+    JOY_DEADZONE,
+    JOY_SMOOTH_SECONDS,
+    SCREEN_HEIGHT,
+    SCREEN_WIDTH,
+)
 from viewport import event_logical_pos
 
 
@@ -100,7 +108,7 @@ class TouchController:
             thrust_on = any(held["role"] == "THRUST" for held in self.active.values())
             thrust_color = (0, 220, 80) if thrust_on else (140, 140, 140)
             pygame.draw.circle(screen, (150, 150, 150), self.joy_center, self.joy_radius, 2)
-            pygame.draw.circle(screen, (0, 220, 220), self._knob_pos(), 26)
+            pygame.draw.circle(screen, COLOR_SHIP, self._knob_pos(), 26)
             pygame.draw.circle(
                 screen, thrust_color, self.thrust_center, self.thrust_radius, 0 if thrust_on else 2
             )
@@ -111,22 +119,22 @@ class TouchController:
         if font is None:
             return
         if self.style == "dpad":
-            self._label(screen, font, "L", self.dpad["left"], (180, 180, 180))
-            self._label(screen, font, "R", self.dpad["right"], (180, 180, 180))
+            self._label(screen, font, "L", self.dpad["left"], COLOR_SHIP)
+            self._label(screen, font, "R", self.dpad["right"], COLOR_SHIP)
             self._label(screen, font, "GO", self.dpad["thrust"], (230, 255, 230))
-            self._label(screen, font, "REV", self.dpad["reverse"], (255, 220, 220))
+            self._label(screen, font, "REV", self.dpad["reverse"], COLOR_FLAME)
         else:
-            self._label(screen, font, "TURN", self.joy_center, (180, 180, 180))
+            self._label(screen, font, "TURN", self.joy_center, COLOR_TEXT_DIM)
             self._label(screen, font, "GO", self.thrust_center, (230, 255, 230))
         self._label(screen, font, "FIRE", self.fire_center, (255, 220, 220))
 
     def _draw_dpad(self, screen):
         roles = {held["role"] for held in self.active.values()}
         buttons = (
-            ("DPAD_L", self.dpad["left"], (150, 150, 150)),
-            ("DPAD_R", self.dpad["right"], (150, 150, 150)),
+            ("DPAD_L", self.dpad["left"], COLOR_SHIP),
+            ("DPAD_R", self.dpad["right"], COLOR_SHIP),
             ("DPAD_U", self.dpad["thrust"], (0, 220, 80)),
-            ("DPAD_D", self.dpad["reverse"], (180, 70, 70)),
+            ("DPAD_D", self.dpad["reverse"], COLOR_FLAME),
         )
         for role, center, color in buttons:
             width = 0 if role in roles else 2

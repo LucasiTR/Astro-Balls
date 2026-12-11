@@ -66,9 +66,9 @@ class MainMenu:
         if self.joy_size not in ("small", "medium", "large"):
             self.joy_size = "large"
         self.difficulty = normalize_difficulty(self.leaderboard.get_setting("difficulty", "medium"))
-        self.background_id = self.leaderboard.get_setting("background", "classic")
+        self.background_id = self.leaderboard.get_setting("background", "starfield")
         if not is_unlocked(background_by_id(self.background_id), self.best_score()):
-            self.background_id = "classic"
+            self.background_id = "starfield"
         self.screen_shake = bool(self.leaderboard.get_setting("screen_shake", False))
         self.show_fps = bool(self.leaderboard.get_setting("show_fps", False))
         self.haptics = bool(self.leaderboard.get_setting("haptics", False))
@@ -117,14 +117,14 @@ class MainMenu:
         hint = self.font_small.render(
             "Enter starts    O options    Esc back",
             True,
-            (180, 180, 180),
+            constants.COLOR_TEXT_DIM,
         )
         screen.blit(hint, hint.get_rect(center=(constants.SCREEN_WIDTH // 2, constants.SCREEN_HEIGHT - 28)))
 
     def draw_scores(self, screen):
         from difficulty import difficulty_rules
 
-        title = self.font_title.render("HIGH SCORES", True, "white")
+        title = self.font_title.render("HIGH SCORES", True, constants.COLOR_HUD)
         screen.blit(title, title.get_rect(center=(constants.SCREEN_WIDTH // 2, 90)))
         scores = self.leaderboard.get_scores()
         if not scores:
@@ -137,10 +137,10 @@ class MainMenu:
             line = self.font_options.render(
                 f"{index + 1}.  {entry.get('name', '---'):<3}   {entry.get('score', 0)}   {tag}",
                 True,
-                "white",
+                constants.COLOR_HUD,
             )
             screen.blit(line, line.get_rect(center=(constants.SCREEN_WIDTH // 2, 180 + index * 52)))
-        back = self.font_small.render("Esc, Enter, or tap to go back", True, (180, 180, 180))
+        back = self.font_small.render("Esc, Enter, or tap to go back", True, constants.COLOR_TEXT_DIM)
         screen.blit(back, back.get_rect(center=(constants.SCREEN_WIDTH // 2, constants.SCREEN_HEIGHT - 48)))
 
     def _title_surface(self):

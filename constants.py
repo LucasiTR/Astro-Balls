@@ -39,6 +39,23 @@ BEAM_LENGTH = 760
 BEAM_RECHARGE_SECONDS = 4.5  # empty meter back to BEAM READY
 BEAM_VISIBLE_SECONDS = 0.2
 
+# Bright colors on dark space so the ship stays readable on a phone.
+# This is the 0.3.0 palette.
+COLOR_BG = (4, 6, 16)
+COLOR_SHIP = (80, 240, 255)
+COLOR_FLAME = (255, 150, 40)
+COLOR_SHOT = (255, 236, 90)
+COLOR_ASTEROID_SMALL = (130, 230, 255)
+COLOR_ASTEROID_MED = (255, 170, 70)
+COLOR_ASTEROID_LARGE = (220, 140, 255)
+COLOR_BEAM = (140, 255, 190)
+COLOR_BEAM_CORE = (230, 255, 245)
+COLOR_HUD = (236, 244, 255)
+COLOR_BEAM_READY = (120, 255, 170)
+COLOR_BEAM_WAIT = (140, 160, 180)
+COLOR_EXPLOSION = (255, 120, 70)
+COLOR_TEXT_DIM = (190, 200, 220)
+
 # Analog stick. Dead zone is a fraction of the base. Expo > 1 keeps the
 # first half of the throw gentle so small moves stay precise.
 JOY_DEADZONE = 0.09
