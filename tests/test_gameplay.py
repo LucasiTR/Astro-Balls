@@ -416,6 +416,15 @@ class AnalogStickTests(unittest.TestCase):
                 self.assertLess(abs(shortest_turn(previous_heading, heading)), 2.0)
             previous_heading = heading
 
+    def test_flame_tracks_thrust_and_fades(self):
+        player = Player(400, 200)
+        player.touch["thrust"] = True
+        player.update(0.1)
+        self.assertGreater(player.flame_level, 0.5)
+        player.touch["thrust"] = False
+        player.update(0.25)
+        self.assertLess(player.flame_level, 0.15)
+
     def test_ship_turns_toward_heading_without_overshoot(self):
         player = Player(400, 200)
         player.touch["stick_active"] = True

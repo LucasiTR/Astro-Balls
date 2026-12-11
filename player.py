@@ -1,4 +1,5 @@
 import math
+import random
 
 import pygame
 import constants
@@ -27,6 +28,9 @@ class Player(CircleShape):
         self.invincible = False
         self.invincible_timer = 0.0
         self.thrusting = False
+        self.thrust_amount = 0.0
+        self.flame_level = 0.0
+        self.embers = []
         self.score = 0
         self.beam_energy = 1.0
         self.beam_timer = 0.0
@@ -53,6 +57,9 @@ class Player(CircleShape):
         self.velocity = pygame.Vector2(0, 0)
         self.rotation = 0
         self.thrusting = False
+        self.thrust_amount = 0.0
+        self.flame_level = 0.0
+        self.embers = []
         self.invincible = True
         self.invincible_timer = Player.INVINCIBILITY_DURATION
 
@@ -68,14 +75,31 @@ class Player(CircleShape):
             return
         if self.beam_timer > 0:
             self._draw_beam(screen)
-        if self.thrusting:
+        if self.flame_level > 0.04:
             self._draw_flame(screen)
         pygame.draw.polygon(screen, constants.COLOR_SHIP, self.triangle(), constants.LINE_WIDTH)
 
     def _draw_flame(self, screen):
+        # Plume first, then the original tiny orange dot on top of the nozzle.
         forward = self.facing()
-        tail = self.position - forward * (self.radius + 10)
-        pygame.draw.circle(screen, constants.COLOR_FLAME, tail, 5)
+        right = pygame.Vector2(-forward.y, forward.x)
+        nozzle = self.position - forward * (self.radius + 4)
+        reach = 16 + 52 * self.flame_level
+        layers = (
+            ((190, 30, 20), 1.00, 7.0),
+            (constants.COLOR_FLAME, 0.72, 4.2),
+            ((255, 244, 210), 0.42, 2.0),
+        )
+        for color, length_scale, half_width in layers:
+            length = reach * length_scale * random.uniform(0.82, 1.12)
+            wide = half_width * self.flame_level * random.uniform(0.75, 1.2)
+            tip = nozzle - forward * length + right * random.uniform(-wide, wide) * 0.4
+            left = nozzle + right * wide - forward * length * 0.15
+            right_pt = nozzle - right * wide - forward * length * 0.2
+            pygame.draw.polygon(screen, color, (left, tip, right_pt))
+        for ember in self.embers:
+            pygame.draw.circle(screen, constants.COLOR_FLAME, ember["pos"], max(1, int(ember["life"] * 3)))
+        pygame.draw.circle(screen, constants.COLOR_FLAME, nozzle, 5)
 
     def _draw_beam(self, screen):
         origin, direction, length = self.beam_segment()
@@ -121,6 +145,7 @@ class Player(CircleShape):
                 self._steer_to_heading(heading, dt)
             amount = float(touch.get("stick_thrust") or 0.0)
             self.thrusting = amount > 0
+            self.thrust_amount = amount
             if self.thrusting:
                 self._accelerate(dt, amount)
             else:
@@ -134,18 +159,46 @@ class Player(CircleShape):
             reversing = keys[pygame.K_s] or keys[pygame.K_DOWN] or touch.get("reverse")
             # Thrust wins if both are held, so a stuck reverse button cannot cancel the engine.
             self.thrusting = bool(thrusting and not reversing)
+            self.thrust_amount = 1.0 if self.thrusting else 0.0
             if self.thrusting:
                 self._accelerate(dt, 1.0)
             elif reversing:
                 self._brake(dt)
             else:
                 self._coast(dt)
+        self._update_flame(dt)
         self._clamp_speed()
         self.position += self.velocity * dt
 
         if self.beam_energy < 1.0:
             self.beam_energy = min(1.0, self.beam_energy + dt / constants.BEAM_RECHARGE_SECONDS)
         self._handle_weapons(keys, touch)
+
+    def _update_flame(self, dt):
+        # Rises with the throttle and dies in a fraction of a second after release.
+        target = self.thrust_amount if self.thrusting else 0.0
+        self.flame_level += (target - self.flame_level) * min(1.0, dt * 14.0)
+        if self.flame_level < 0.02:
+            self.flame_level = 0.0
+            self.embers.clear()
+            return
+        forward = self.facing()
+        alive = []
+        for ember in self.embers:
+            ember["life"] -= dt
+            if ember["life"] <= 0:
+                continue
+            ember["pos"] -= forward * ember["speed"] * dt
+            alive.append(ember)
+        # A few specks only. More than this is wasted on a phone.
+        if self.thrusting and len(alive) < 4 and random.random() < 0.45:
+            right = pygame.Vector2(-forward.y, forward.x)
+            alive.append({
+                "pos": self.position - forward * (self.radius + 8) + right * random.uniform(-3, 3),
+                "speed": random.uniform(40, 90),
+                "life": random.uniform(0.08, 0.18),
+            })
+        self.embers = alive
 
     def _steer_to_heading(self, target, dt):
         # Shortest way around the circle, faster when the error is larger,

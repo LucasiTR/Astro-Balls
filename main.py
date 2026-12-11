@@ -83,8 +83,8 @@ def _post_demo_events(frame, state):
         play_button = main_menu_rects()["play"].center
         pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=play_button, button=1))
     if state == PLAYING and frame == 12:
-        # Up and to the right of the stick: turn right and thrust. Held until a button-up.
-        stick = (190, SCREEN_HEIGHT - 200)
+        # Near the rim of the large stick: up and to the right, so thrust is strong.
+        stick = (230, SCREEN_HEIGHT - 250)
         pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=stick, button=1))
         fire = (SCREEN_WIDTH - 250, SCREEN_HEIGHT - 120)
         pygame.event.post(
