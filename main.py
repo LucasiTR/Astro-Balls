@@ -340,6 +340,7 @@ def main():
             if player_alive and player is not None:
                 player.touch = signals
                 player.fire_mode = menu.fire_mode
+                player.stick_mode = menu.stick_mode
                 player.score = score
             if not paused:
                 field = _field(updatable)

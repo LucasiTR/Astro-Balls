@@ -61,6 +61,7 @@ class Player(CircleShape):
         self.embers = []
         self.score = 0
         self.fire_mode = "tap"
+        self.stick_mode = "flight"
         self.beam_energy = 1.0
         self.beam_timer = 0.0
         self.beam_fired = False
@@ -75,6 +76,8 @@ class Player(CircleShape):
             "stick_active": False,
             "stick_heading": None,
             "stick_thrust": 0.0,
+            "stick_x": 0.0,
+            "stick_y": 0.0,
         }
 
     def facing(self):
@@ -247,7 +250,7 @@ class Player(CircleShape):
                 self.invincible = False
 
         # The stick is its own path. It never uses the d-pad's on/off flags.
-        if touch.get("stick_active"):
+        if touch.get("stick_active") and self.stick_mode == "heading":
             heading = touch.get("stick_heading")
             amount = float(touch.get("stick_thrust") or 0.0)
             # Pulling the stick straight behind the nose brakes. It does not spin the ship.
@@ -264,6 +267,9 @@ class Player(CircleShape):
                     self._accelerate(dt, amount)
                 else:
                     self._coast(dt)
+        elif touch.get("stick_active"):
+            # Flight stick: up the screen is always forward, whatever the nose is doing.
+            self._flight_stick(touch, dt)
         else:
             if keys[pygame.K_a] or keys[pygame.K_LEFT] or touch.get("rotate_left"):
                 self.rotate(-dt)
@@ -334,6 +340,24 @@ class Player(CircleShape):
                 "life": random.uniform(0.08, 0.18),
             })
         self.embers = alive
+
+    def _flight_stick(self, touch, dt):
+        # +x turns clockwise. +y is away from the player and thrusts forward.
+        x_axis = float(touch.get("stick_x") or 0.0)
+        y_axis = float(touch.get("stick_y") or 0.0)
+        self.rotation += x_axis * constants.PLAYER_TURN_SPEED * dt
+        if y_axis > 0:
+            self.thrusting = True
+            self.thrust_amount = y_axis
+            self._accelerate(dt, y_axis)
+        elif y_axis < 0:
+            self.thrusting = False
+            self.thrust_amount = 0.0
+            self._brake(dt, -y_axis)
+        else:
+            self.thrusting = False
+            self.thrust_amount = 0.0
+            self._coast(dt)
 
     def _steer_to_heading(self, target, dt):
         # Shortest way around the circle, faster when the error is larger,

@@ -14,6 +14,7 @@ from constants import (
     ASTEROID_MIN_RADIUS,
     PLAYER_BRAKE_STRENGTH,
     PLAYER_MAX_SPEED,
+    PLAYER_TURN_SPEED,
     SCREEN_HEIGHT,
     SCREEN_WIDTH,
 )
@@ -490,9 +491,14 @@ class TwinkleTests(unittest.TestCase):
         self.assertFalse(menu.twinkle)
         self.assertFalse(MainMenu(board).twinkle)
         self.assertEqual(menu.fire_mode, "tap")
+        self.assertEqual(menu.stick_mode, "flight")
         options._activate("fire_mode", "classic")
+        options._activate("stick_mode", "heading")
         self.assertEqual(menu.fire_mode, "classic")
-        self.assertEqual(MainMenu(board).fire_mode, "classic")
+        self.assertEqual(menu.stick_mode, "heading")
+        again = MainMenu(board)
+        self.assertEqual(again.fire_mode, "classic")
+        self.assertEqual(again.stick_mode, "heading")
 
 
 class ShipWrapTests(unittest.TestCase):
@@ -587,6 +593,7 @@ class FairPlayTests(unittest.TestCase):
         self.assertFalse(stick_in_rear_cone(200, 90))
 
         inside = Player(400, 300)
+        inside.stick_mode = "heading"
         inside.rotation = 200
         inside.touch["stick_active"] = True
         inside.touch["stick_heading"] = 350
@@ -596,6 +603,7 @@ class FairPlayTests(unittest.TestCase):
         self.assertLess(inside.velocity.dot(inside.facing()), 0)
 
         outside = Player(400, 300)
+        outside.stick_mode = "heading"
         outside.touch["stick_active"] = True
         outside.touch["stick_heading"] = 90
         outside.touch["stick_thrust"] = 1.0
@@ -608,6 +616,7 @@ class FairPlayTests(unittest.TestCase):
         full.velocity = pygame.Vector2(0, 200)
         light.velocity = pygame.Vector2(0, 200)
         for ship, amount in ((full, 1.0), (light, 0.25)):
+            ship.stick_mode = "heading"
             ship.rotation = 0
             ship.touch["stick_active"] = True
             ship.touch["stick_heading"] = 180
@@ -831,6 +840,7 @@ class AnalogStickTests(unittest.TestCase):
 
     def test_ship_turns_toward_heading_without_overshoot(self):
         player = Player(400, 200)
+        player.stick_mode = "heading"
         player.touch["stick_active"] = True
         player.touch["stick_heading"] = 12
         player.touch["stick_thrust"] = 0.15
@@ -849,6 +859,44 @@ class AnalogStickTests(unittest.TestCase):
         player.touch["stick_thrust"] = 0
         player.update(5)
         self.assertAlmostEqual(player.rotation, 8, places=3)
+
+    def test_flight_stick_ignores_heading(self):
+        from analog_stick import stick_axis
+
+        radius = 120
+        self.assertEqual(stick_axis(radius * 0.05, radius), 0.0)
+        self.assertEqual(stick_axis(-radius * 0.08, radius), 0.0)
+        self.assertAlmostEqual(stick_axis(radius, radius), 1.0, places=3)
+        self.assertAlmostEqual(stick_axis(-radius, radius), -1.0, places=3)
+        self.assertLess(abs(stick_axis(radius * 0.4, radius)), 0.4)
+
+        for rotation in (0, 90, 200):
+            forward = Player(400, 300)
+            forward.rotation = rotation
+            forward.touch["stick_active"] = True
+            forward.touch["stick_y"] = 1.0
+            forward.update(0.2)
+            self.assertEqual(forward.rotation, rotation)
+            self.assertGreater(forward.velocity.dot(forward.facing()), 0)
+
+            backward = Player(400, 300)
+            backward.rotation = rotation
+            backward.touch["stick_active"] = True
+            backward.touch["stick_y"] = -1.0
+            backward.update(0.2)
+            self.assertEqual(backward.rotation, rotation)
+            self.assertLess(backward.velocity.dot(backward.facing()), 0)
+
+        right = Player(400, 300)
+        right.touch["stick_active"] = True
+        right.touch["stick_x"] = 1.0
+        right.update(1.0)
+        self.assertAlmostEqual(right.rotation, PLAYER_TURN_SPEED, delta=0.5)
+        left = Player(400, 300)
+        left.touch["stick_active"] = True
+        left.touch["stick_x"] = -1.0
+        left.update(0.1)
+        self.assertAlmostEqual(left.rotation, -PLAYER_TURN_SPEED * 0.1, delta=0.5)
 
     def test_finger_outside_the_base_keeps_the_angle(self):
         import math

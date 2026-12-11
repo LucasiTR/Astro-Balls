@@ -1,7 +1,7 @@
 import math
 
 import pygame
-from analog_stick import radius_for_size, stick_heading, stick_thrust
+from analog_stick import radius_for_size, stick_axis, stick_heading, stick_thrust
 from constants import (
     COLOR_FLAME,
     COLOR_SHIP,
@@ -192,6 +192,9 @@ class TouchController:
                 dist = math.hypot(dx, dy)
                 signals["stick_active"] = True
                 signals["stick_thrust"] = stick_thrust(dist, self.joy_radius)
+                # +x is right (clockwise). +y is up the screen, away from the player.
+                signals["stick_x"] = stick_axis(dx, self.joy_radius)
+                signals["stick_y"] = stick_axis(-dy, self.joy_radius)
                 if dist > self.joy_radius * JOY_DEADZONE:
                     signals["stick_heading"] = stick_heading(dx, dy)
         return signals
@@ -248,6 +251,8 @@ class TouchController:
             "stick_active": False,
             "stick_heading": None,
             "stick_thrust": 0.0,
+            "stick_x": 0.0,
+            "stick_y": 0.0,
         }
 
     @staticmethod
