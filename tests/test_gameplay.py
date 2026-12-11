@@ -173,6 +173,29 @@ class PlayerTests(unittest.TestCase):
         player.shoot()
         self.assertEqual(len(self.shots), 2)
 
+    def test_tap_fire_is_one_shot_per_press_and_classic_holds(self):
+        player = Player(200, 200)
+        self.assertEqual(player.fire_mode, "tap")
+        player.touch["shoot_taps"] = 2
+        player.touch["shoot"] = True
+        player.update(1 / 60)
+        self.assertEqual(len(self.shots), 2)
+        player.touch["shoot_taps"] = 0
+        player.update(0.5)
+        self.assertEqual(len(self.shots), 2)
+
+        classic = Player(200, 200)
+        classic.fire_mode = "classic"
+        classic.touch["shoot"] = True
+        classic.touch["shoot_taps"] = 5
+        classic.update(0.05)
+        self.assertEqual(len(self.shots), 3)
+        classic.update(0.05)
+        self.assertEqual(len(self.shots), 3)
+        classic.shoot_timer = 0
+        classic.update(0.05)
+        self.assertEqual(len(self.shots), 4)
+
 
 class RoundSetupTests(unittest.TestCase):
     def test_player_joins_the_draw_and_update_groups(self):
@@ -250,6 +273,44 @@ class TouchTests(unittest.TestCase):
         self.assertAlmostEqual(shortest_turn(signals["stick_heading"], 90), 0, places=3)
         self.assertGreater(signals["stick_thrust"], 0)
         self.assertLess(signals["stick_thrust"], 0.4)
+        self.assertEqual(signals["shoot_taps"], 0)
+
+    def test_fire_taps_count_while_the_stick_is_held(self):
+        from analog_stick import stick_offset
+
+        stick_dx, stick_dy = stick_offset(40, self.touch.joy_radius * 0.7)
+        stick = (
+            self.touch.joy_center[0] + stick_dx,
+            self.touch.joy_center[1] + stick_dy,
+        )
+        fire = self.touch.fire_center
+
+        def finger(kind, finger_id, pos):
+            return pygame.event.Event(
+                kind,
+                finger_id=finger_id,
+                x=pos[0] / SCREEN_WIDTH,
+                y=pos[1] / SCREEN_HEIGHT,
+                dx=0,
+                dy=0,
+            )
+
+        signals = self.touch.process_events(
+            [
+                finger(pygame.FINGERDOWN, 1, stick),
+                finger(pygame.FINGERDOWN, 2, fire),
+                finger(pygame.FINGERUP, 2, fire),
+                finger(pygame.FINGERDOWN, 2, fire),
+            ],
+            self.window,
+            self.dest,
+        )
+        self.assertTrue(signals["stick_active"])
+        self.assertEqual(signals["shoot_taps"], 2)
+        held = self.touch.process_events([], self.window, self.dest)
+        self.assertTrue(held["stick_active"])
+        self.assertEqual(held["shoot_taps"], 0)
+        self.assertTrue(held["shoot"])
 
     def test_finger_thrust_button(self):
         center = self.touch.thrust_center
@@ -327,8 +388,8 @@ class BeamTests(unittest.TestCase):
         origin, direction, length = player.beam_segment()
         self.assertTrue(segment_hits_circle(origin, direction, length, ahead.position, ahead.radius))
         self.assertFalse(segment_hits_circle(origin, direction, length, aside.position, aside.radius))
-        # The FIRE flag is what the touch fire button sets.
-        player.touch["shoot"] = True
+        # A FIRE press this frame. Tap mode counts presses, not a held flag.
+        player.touch["shoot_taps"] = 1
         player.update(1 / 60)
         self.assertTrue(player.beam_fired)
         self.assertFalse(player.beam_is_ready())
@@ -428,6 +489,10 @@ class TwinkleTests(unittest.TestCase):
         options._activate("toggle", "twinkle")
         self.assertFalse(menu.twinkle)
         self.assertFalse(MainMenu(board).twinkle)
+        self.assertEqual(menu.fire_mode, "tap")
+        options._activate("fire_mode", "classic")
+        self.assertEqual(menu.fire_mode, "classic")
+        self.assertEqual(MainMenu(board).fire_mode, "classic")
 
 
 class ShipWrapTests(unittest.TestCase):
@@ -561,7 +626,7 @@ class FairPlayTests(unittest.TestCase):
         self.assertEqual(player.invincible_timer, RESPAWN_SHIELD_SECONDS)
         self.assertGreaterEqual(RESPAWN_SHIELD_SECONDS, 2.5)
         player.touch["thrust"] = True
-        player.touch["shoot"] = True
+        player.touch["shoot_taps"] = 1
         player.score = 2500
         player.beam_energy = 1.0
         player.update(1.0)
@@ -572,6 +637,7 @@ class FairPlayTests(unittest.TestCase):
         self.assertEqual(player.beam_energy, 0.0)
         player.beam_timer = 0
         player.touch["shoot"] = False
+        player.touch["shoot_taps"] = 0
         player.update(0.45)
         self.assertAlmostEqual(player.beam_energy, 0.45 / BEAM_RECHARGE_SECONDS, delta=0.02)
 

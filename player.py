@@ -60,6 +60,7 @@ class Player(CircleShape):
         self.flame_level = 0.0
         self.embers = []
         self.score = 0
+        self.fire_mode = "tap"
         self.beam_energy = 1.0
         self.beam_timer = 0.0
         self.beam_fired = False
@@ -211,9 +212,13 @@ class Player(CircleShape):
         self.rotation += constants.PLAYER_TURN_SPEED * dt
 
     def shoot(self):
+        # Classic mode. Tap mode does not use this timer.
         if self.shoot_timer > 0:
             return
         self.shoot_timer = constants.PLAYER_SHOOT_COOLDOWN_SECONDS
+        self._emit_shot()
+
+    def _emit_shot(self):
         shot = Shot(self.position.x, self.position.y)
         shot.velocity = self.facing() * constants.PLAYER_SHOOT_SPEED
         play("laser")
@@ -392,15 +397,25 @@ class Player(CircleShape):
             self.velocity.scale_to_length(constants.PLAYER_MAX_SPEED)
 
     def _handle_weapons(self, keys, touch):
-        want_shot = keys[pygame.K_SPACE] or touch.get("shoot")
         # B is the keyboard beam key. Space and the FIRE button also fire it
         # once the meter is full, so the phone does not need a second control.
-        want_beam = keys[pygame.K_b] or touch.get("beam") or want_shot
+        if self.fire_mode == "classic":
+            want_shot = keys[pygame.K_SPACE] or touch.get("shoot")
+            want_beam = keys[pygame.K_b] or touch.get("beam") or want_shot
+            if self.beam_is_ready() and want_beam:
+                self._fire_beam()
+                return
+            if want_shot:
+                self.shoot()
+            return
+        # Tap mode: each press counted this frame is one shot. Holding adds none.
+        taps = int(touch.get("shoot_taps") or 0)
+        want_beam = keys[pygame.K_b] or touch.get("beam") or taps > 0
         if self.beam_is_ready() and want_beam:
             self._fire_beam()
             return
-        if want_shot:
-            self.shoot()
+        for _press in range(taps):
+            self._emit_shot()
 
     def triangle(self, offset=None) -> list[pygame.Vector2]:
         forward = self.facing()

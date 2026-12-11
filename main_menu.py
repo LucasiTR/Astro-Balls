@@ -72,6 +72,9 @@ class MainMenu:
         self.screen_shake = bool(self.leaderboard.get_setting("screen_shake", False))
         self.show_fps = bool(self.leaderboard.get_setting("show_fps", False))
         self.twinkle = bool(self.leaderboard.get_setting("twinkle", True))
+        self.fire_mode = self.leaderboard.get_setting("fire_mode", "tap")
+        if self.fire_mode not in ("tap", "classic"):
+            self.fire_mode = "tap"
         self.haptics = bool(self.leaderboard.get_setting("haptics", False))
         self.muted = bool(self.leaderboard.get_setting("muted", False))
         try:

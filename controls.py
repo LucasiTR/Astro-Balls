@@ -42,6 +42,7 @@ class TouchController:
         }
         self.active: dict[tuple, dict] = {}
         self.signals = self._blank_signals()
+        self._fire_presses = 0
         self._font = None
 
     def set_joy_size(self, size: str) -> None:
@@ -69,10 +70,19 @@ class TouchController:
     def clear(self) -> None:
         self.active.clear()
         self._smooth = None
+        self._fire_presses = 0
         self.signals = self._blank_signals()
 
     def process_events(self, events, window_size, dest, dt=1 / 60) -> dict:
+        # Presses are counted from this frame's downs, not from "is the button held".
+        self._fire_presses = 0
         for event in events:
+            if (
+                event.type == pygame.KEYDOWN
+                and event.key == pygame.K_SPACE
+                and not getattr(event, "repeat", False)
+            ):
+                self._fire_presses += 1
             pos = event_logical_pos(event, window_size, dest)
             pointer = self._pointer_id(event)
             if event.type in (pygame.MOUSEBUTTONDOWN, pygame.FINGERDOWN):
@@ -83,6 +93,8 @@ class TouchController:
                 role = self._role_at(pos)
                 if role is not None:
                     self.active[pointer] = {"role": role, "pos": pos, "fresh": True}
+                    if role == "FIRE":
+                        self._fire_presses += 1
             elif event.type in (pygame.MOUSEMOTION, pygame.FINGERMOTION):
                 held = self.active.get(pointer)
                 if held is not None and pos is not None:
@@ -95,6 +107,7 @@ class TouchController:
                     self._smooth = None
 
         self.signals = self._signals_from_active(dt)
+        self.signals["shoot_taps"] = self._fire_presses
         return self.signals
 
     def draw(self, screen: pygame.Surface) -> None:
@@ -228,6 +241,7 @@ class TouchController:
             "thrust": False,
             "reverse": False,
             "shoot": False,
+            "shoot_taps": 0,
             "beam": False,
             "rotate_left": False,
             "rotate_right": False,

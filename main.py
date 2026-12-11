@@ -339,6 +339,7 @@ def main():
             signals = touch.process_events(events, screen.get_size(), dest, dt)
             if player_alive and player is not None:
                 player.touch = signals
+                player.fire_mode = menu.fire_mode
                 player.score = score
             if not paused:
                 field = _field(updatable)
