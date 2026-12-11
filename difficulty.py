@@ -8,6 +8,7 @@ _RULES = {
         "speed_min": 28,
         "speed_max": 72,
         "lives": 4,
+        "max_rocks": 9,
     },
     "medium": {
         "label": "MED",
@@ -15,6 +16,7 @@ _RULES = {
         "speed_min": 40,
         "speed_max": 100,
         "lives": 3,
+        "max_rocks": 12,
     },
     "hard": {
         "label": "HARD",
@@ -22,6 +24,7 @@ _RULES = {
         "speed_min": 70,
         "speed_max": 145,
         "lives": 2,
+        "max_rocks": 16,
     },
 }
 
@@ -42,3 +45,4 @@ def apply_to_field(field, name):
     field.spawn_rate = rules["spawn_rate"]
     field.speed_min = rules["speed_min"]
     field.speed_max = rules["speed_max"]
+    field.max_rocks = rules["max_rocks"]

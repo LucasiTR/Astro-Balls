@@ -1,6 +1,13 @@
 import math
 
-from constants import JOY_DEADZONE, JOY_EXPO, JOY_SIZE_SCALE, SCREEN_HEIGHT, SCREEN_WIDTH
+from constants import (
+    JOY_DEADZONE,
+    JOY_EXPO,
+    JOY_SIZE_SCALE,
+    SCREEN_HEIGHT,
+    SCREEN_WIDTH,
+    STICK_REVERSE_CONE,
+)
 
 
 def shortest_turn(current, target):
@@ -16,6 +23,17 @@ def stick_heading(dx, dy):
     or 8-way snap.
     """
     return math.degrees(math.atan2(-dx, dy))
+
+
+def stick_in_rear_cone(ship_rotation, stick_heading, cone=None):
+    """True when the stick is within `cone` degrees of straight behind the nose.
+
+    The check uses the short way around the circle, so 350° and 10° still meet.
+    """
+    if cone is None:
+        cone = STICK_REVERSE_CONE
+    behind = (ship_rotation + 180.0) % 360.0
+    return abs(shortest_turn(behind, stick_heading)) <= cone
 
 
 def stick_offset(heading_degrees, amount=1.0):

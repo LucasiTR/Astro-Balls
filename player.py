@@ -3,7 +3,7 @@ import random
 
 import pygame
 import constants
-from analog_stick import shortest_turn
+from analog_stick import shortest_turn, stick_in_rear_cone
 from audio import play
 from circleshape import CircleShape
 from shot import Shot
@@ -47,7 +47,7 @@ def span_offsets(points):
 
 
 class Player(CircleShape):
-    INVINCIBILITY_DURATION = 2.0
+    INVINCIBILITY_DURATION = constants.RESPAWN_SHIELD_SECONDS
 
     def __init__(self, x: int, y: int):
         super().__init__(x, y, constants.PLAYER_RADIUS)
@@ -186,11 +186,26 @@ class Player(CircleShape):
     def _draw_beam(self, screen, offset=None):
         if offset is None:
             offset = pygame.Vector2()
+        from text_effects import rainbow_rgb
+
         origin, direction, length = self.beam_segment()
         origin = origin + offset
+        # Same moving hue as the title. A handful of strips, not a pixel shader.
+        shift = (pygame.time.get_ticks() / 1000.0 * 0.4) % 1.0
+        strips = 24
+        for index in range(strips):
+            start = index / strips
+            stop = (index + 1) / strips
+            color = rainbow_rgb(start + shift)
+            pygame.draw.line(
+                screen,
+                color,
+                origin + direction * (length * start),
+                origin + direction * (length * stop),
+                constants.BEAM_WIDTH,
+            )
         end = origin + direction * length
-        pygame.draw.line(screen, constants.COLOR_BEAM, origin, end, 6)
-        pygame.draw.line(screen, constants.COLOR_BEAM_CORE, origin, end, 2)
+        pygame.draw.line(screen, (255, 255, 255), origin, end, constants.BEAM_CORE_WIDTH)
 
     def rotate(self, dt: float) -> None:
         self.rotation += constants.PLAYER_TURN_SPEED * dt
@@ -217,6 +232,9 @@ class Player(CircleShape):
         self.beam_fired = False
         if self.beam_timer > 0:
             self.beam_timer = max(0.0, self.beam_timer - dt)
+        elif self.beam_energy < 1.0:
+            # The meter waits until the beam is gone, then refills.
+            self.beam_energy = min(1.0, self.beam_energy + dt / constants.BEAM_RECHARGE_SECONDS)
 
         if self.invincible:
             self.invincible_timer -= dt
@@ -226,15 +244,21 @@ class Player(CircleShape):
         # The stick is its own path. It never uses the d-pad's on/off flags.
         if touch.get("stick_active"):
             heading = touch.get("stick_heading")
-            if heading is not None:
-                self._steer_to_heading(heading, dt)
             amount = float(touch.get("stick_thrust") or 0.0)
-            self.thrusting = amount > 0
-            self.thrust_amount = amount
-            if self.thrusting:
-                self._accelerate(dt, amount)
+            # Pulling the stick straight behind the nose brakes. It does not spin the ship.
+            if heading is not None and amount > 0 and stick_in_rear_cone(self.rotation, heading):
+                self.thrusting = False
+                self.thrust_amount = 0.0
+                self._brake(dt, amount)
             else:
-                self._coast(dt)
+                if heading is not None:
+                    self._steer_to_heading(heading, dt)
+                self.thrusting = amount > 0
+                self.thrust_amount = amount
+                if self.thrusting:
+                    self._accelerate(dt, amount)
+                else:
+                    self._coast(dt)
         else:
             if keys[pygame.K_a] or keys[pygame.K_LEFT] or touch.get("rotate_left"):
                 self.rotate(-dt)
@@ -257,8 +281,6 @@ class Player(CircleShape):
         # The old ship flew off and stayed off. Wrapping keeps the same velocity.
         self._wrap_to_screen()
 
-        if self.beam_energy < 1.0:
-            self.beam_energy = min(1.0, self.beam_energy + dt / constants.BEAM_RECHARGE_SECONDS)
         self._handle_weapons(keys, touch)
 
     def _wrap_to_screen(self):
@@ -337,19 +359,24 @@ class Player(CircleShape):
         blend = 1.0 - math.exp(-constants.PLAYER_ALIGN_STRENGTH * dt)
         self.velocity += (desired - self.velocity) * blend
 
-    def _brake(self, dt):
+    def _brake(self, dt, amount=1.0):
+        # amount 1 matches the d-pad. A lighter stick pull is the same brake, scaled down.
+        amount = max(0.0, min(1.0, float(amount)))
+        if amount <= 0 or dt <= 0:
+            return
         speed = self.velocity.length()
         if speed > constants.PLAYER_BRAKE_STANDSTILL:
             # Take speed off along the current drift. Capping the drop at `speed`
             # means the brake cannot flip the ship onto the opposite heading.
-            drop = min(speed, constants.PLAYER_BRAKE_STRENGTH * dt)
+            drop = min(speed, constants.PLAYER_BRAKE_STRENGTH * amount * dt)
             self.velocity -= self.velocity.normalize() * drop
             return
         forward = self.facing()
-        self.velocity -= forward * constants.PLAYER_REVERSE_ACCEL * dt
+        self.velocity -= forward * constants.PLAYER_REVERSE_ACCEL * amount * dt
         backward = self.velocity.dot(forward)
-        if backward < -constants.PLAYER_REVERSE_MAX:
-            self.velocity -= forward * (backward + constants.PLAYER_REVERSE_MAX)
+        limit = constants.PLAYER_REVERSE_MAX * amount
+        if backward < -limit:
+            self.velocity -= forward * (backward + limit)
 
     def _coast(self, dt):
         # Damping stays off while thrusting so the glide only starts on release.

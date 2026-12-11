@@ -3,7 +3,7 @@ import random
 
 import pygame
 from asteroid import Asteroid
-from asteroidfield import AsteroidField
+from asteroidfield import AsteroidField, nudge_spawn_rocks, spawn_blocked
 from audio import init as init_audio
 from audio import play
 from audio import set_output
@@ -17,6 +17,9 @@ from constants import (
     COLOR_HUD,
     COLOR_TEXT_DIM,
     PLAYER_RESPAWN_SECONDS,
+    RESPAWN_READY_SECONDS,
+    RESPAWN_SAFE_RADIUS,
+    RESPAWN_SPAWN_GUARD_SECONDS,
     SCREEN_HEIGHT,
     SCREEN_WIDTH,
 )
@@ -159,7 +162,9 @@ def _draw_hud(surface, font, score, lives, player, difficulty):
     surface.blit(lives_surface, (16, 44))
     if player is None:
         return
-    if player.beam_is_ready():
+    if player.beam_timer > 0:
+        label, color = "BEAM ON", COLOR_BEAM_READY
+    elif player.beam_is_ready():
         label, color = "BEAM READY", COLOR_BEAM_READY
     elif score < 2000:
         label, color = "BEAM 2000", COLOR_BEAM_WAIT
@@ -173,6 +178,13 @@ def _draw_hud(surface, font, score, lives, player, difficulty):
     fill.width = int(100 * player.beam_energy)
     if fill.width > 0:
         pygame.draw.rect(surface, COLOR_BEAM_READY, fill)
+
+
+def _field(updatable):
+    for sprite in updatable:
+        if isinstance(sprite, AsteroidField):
+            return sprite
+    return None
 
 
 def _award_split(asteroid, score):
@@ -218,6 +230,7 @@ def main():
     score = 0
     lives = difficulty_rules(menu.difficulty)["lives"]
     respawn_timer = 0.0
+    respawn_hold = 0.0
     player_alive = False
     paused = False
     fullscreen = is_android_device()
@@ -328,6 +341,9 @@ def main():
                 player.touch = signals
                 player.score = score
             if not paused:
+                field = _field(updatable)
+                if field is not None and player is not None and player_alive:
+                    field.guard_position = player.position
                 updatable.update(dt)
                 hit_player = False
                 for asteroid in list(asteroids):
@@ -355,6 +371,7 @@ def main():
                             state = GAME_OVER
                         else:
                             respawn_timer = PLAYER_RESPAWN_SECONDS
+                            respawn_hold = 0.0
                     if not asteroid.alive():
                         continue
                     for shot in list(shots):
@@ -380,12 +397,24 @@ def main():
                             _spawn_explosion(explosions, asteroid.position)
                             asteroid.split()
                     player.beam_fired = False
-                if state == PLAYING and not player_alive and lives > 0:
-                    respawn_timer -= dt
-                    if respawn_timer <= 0 and player is not None:
-                        player.respawn(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2)
-                        player.add(updatable, drawable)
-                        player_alive = True
+                if state == PLAYING and not player_alive and lives > 0 and player is not None:
+                    center = pygame.Vector2(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2)
+                    if respawn_timer > 0:
+                        respawn_timer -= dt
+                    else:
+                        if spawn_blocked(asteroids, center, RESPAWN_SAFE_RADIUS):
+                            nudge_spawn_rocks(asteroids, center, dt)
+                        clear = not spawn_blocked(asteroids, center, RESPAWN_SAFE_RADIUS)
+                        respawn_hold += dt
+                        if clear or respawn_hold >= RESPAWN_READY_SECONDS:
+                            player.respawn(center.x, center.y)
+                            player.add(updatable, drawable)
+                            player_alive = True
+                            respawn_hold = 0.0
+                            field = _field(updatable)
+                            if field is not None:
+                                field.guard_timer = RESPAWN_SPAWN_GUARD_SECONDS
+                                field.guard_position = pygame.Vector2(center)
 
             for obj in drawable:
                 obj.draw(game_surface)
@@ -404,7 +433,11 @@ def main():
                 fps_text = font.render(format_fps(clock.get_fps(), clock.get_rawtime()), True, COLOR_TEXT_DIM)
                 game_surface.blit(fps_text, fps_text.get_rect(midtop=(SCREEN_WIDTH // 2, 8)))
             if not player_alive and lives > 0 and state == PLAYING:
-                wait = font.render(f"Respawn in {max(respawn_timer, 0):.0f}", True, COLOR_HUD)
+                if respawn_timer > 0:
+                    cue = f"Respawn in {max(respawn_timer, 0):.0f}"
+                else:
+                    cue = "READY"
+                wait = font.render(cue, True, COLOR_HUD)
                 game_surface.blit(wait, wait.get_rect(center=(SCREEN_WIDTH // 2, 48)))
             touch.draw(game_surface)
             stats["score"] = score

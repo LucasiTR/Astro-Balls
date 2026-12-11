@@ -510,6 +510,100 @@ class ShipWrapTests(unittest.TestCase):
         self.assertLess(origin.distance_to(ship.position), ship.radius + 1)
 
 
+class FairPlayTests(unittest.TestCase):
+    def test_rear_cone_brakes_inside_and_turns_outside_including_wrap(self):
+        from analog_stick import stick_in_rear_cone
+
+        self.assertTrue(stick_in_rear_cone(0, 180))
+        self.assertTrue(stick_in_rear_cone(0, 215))
+        self.assertFalse(stick_in_rear_cone(0, 216))
+        # Behind 200° is 20°. 350° is 30° the other way, across 0.
+        self.assertTrue(stick_in_rear_cone(200, 350))
+        self.assertFalse(stick_in_rear_cone(200, 90))
+
+        inside = Player(400, 300)
+        inside.rotation = 200
+        inside.touch["stick_active"] = True
+        inside.touch["stick_heading"] = 350
+        inside.touch["stick_thrust"] = 1.0
+        inside.update(0.15)
+        self.assertEqual(inside.rotation, 200)
+        self.assertLess(inside.velocity.dot(inside.facing()), 0)
+
+        outside = Player(400, 300)
+        outside.touch["stick_active"] = True
+        outside.touch["stick_heading"] = 90
+        outside.touch["stick_thrust"] = 1.0
+        outside.update(1 / 60)
+        self.assertGreater(outside.rotation, 0)
+        self.assertLess(outside.rotation, 90)
+
+        full = Player(200, 200)
+        light = Player(200, 200)
+        full.velocity = pygame.Vector2(0, 200)
+        light.velocity = pygame.Vector2(0, 200)
+        for ship, amount in ((full, 1.0), (light, 0.25)):
+            ship.rotation = 0
+            ship.touch["stick_active"] = True
+            ship.touch["stick_heading"] = 180
+            ship.touch["stick_thrust"] = amount
+            ship.update(0.2)
+        self.assertEqual(full.rotation, 0)
+        self.assertEqual(light.rotation, 0)
+        self.assertGreater(full.velocity.y, 0)
+        self.assertGreater(light.velocity.y, full.velocity.y)
+
+    def test_shield_lasts_the_full_time_while_firing(self):
+        from constants import BEAM_RECHARGE_SECONDS, BEAM_VISIBLE_SECONDS, RESPAWN_SHIELD_SECONDS
+
+        player = Player(200, 200)
+        player.respawn(200, 200)
+        self.assertEqual(player.invincible_timer, RESPAWN_SHIELD_SECONDS)
+        self.assertGreaterEqual(RESPAWN_SHIELD_SECONDS, 2.5)
+        player.touch["thrust"] = True
+        player.touch["shoot"] = True
+        player.score = 2500
+        player.beam_energy = 1.0
+        player.update(1.0)
+        self.assertTrue(player.invincible)
+        self.assertAlmostEqual(player.invincible_timer, RESPAWN_SHIELD_SECONDS - 1.0, delta=0.02)
+        self.assertGreaterEqual(BEAM_VISIBLE_SECONDS, 5.0)
+        self.assertGreater(player.beam_timer, 3.5)
+        self.assertEqual(player.beam_energy, 0.0)
+        player.beam_timer = 0
+        player.touch["shoot"] = False
+        player.update(0.45)
+        self.assertAlmostEqual(player.beam_energy, 0.45 / BEAM_RECHARGE_SECONDS, delta=0.02)
+
+    def test_rocks_leave_the_screen_and_respawn_stays_clear(self):
+        from asteroidfield import nudge_spawn_rocks, spawn_blocked, spawn_threatens_ship
+
+        group = pygame.sprite.Group()
+        Asteroid.containers = (group,)
+        leaving = Asteroid(-80, 200, 20)
+        leaving.velocity = pygame.Vector2(-30, 0)
+        leaving.update(0.016)
+        self.assertFalse(leaving.alive())
+        coming = Asteroid(-80, 200, 20)
+        coming.velocity = pygame.Vector2(40, 0)
+        coming.update(0.016)
+        self.assertTrue(coming.alive())
+
+        center = pygame.Vector2(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2)
+        parked = Asteroid(center.x, center.y + 40, 30)
+        parked.velocity = pygame.Vector2(0, 0)
+        self.assertTrue(spawn_blocked([parked], center, 150))
+        for _ in range(120):
+            nudge_spawn_rocks([parked], center, 1 / 60)
+        self.assertFalse(spawn_blocked([parked], center, 150))
+
+        top = pygame.Vector2(400, -50)
+        left = pygame.Vector2(-50, SCREEN_HEIGHT / 2)
+        self.assertTrue(spawn_threatens_ship(top, pygame.Vector2(0, 80), center))
+        self.assertTrue(spawn_threatens_ship(left, pygame.Vector2(100, 0), center))
+        self.assertFalse(spawn_threatens_ship(left, pygame.Vector2(100, 80), center))
+
+
 class OptionsStyleTests(unittest.TestCase):
     def test_options_buttons_are_dark_and_labels_are_cached(self):
         from widgets import _glow_label, draw_glow_button, draw_options_button
@@ -764,6 +858,10 @@ class OptionsAndGameOverTests(unittest.TestCase):
         apply_to_field(field, "hard")
         self.assertEqual(field.spawn_rate, hard["spawn_rate"])
         self.assertEqual(field.speed_max, hard["speed_max"])
+        self.assertEqual(easy["max_rocks"], 9)
+        self.assertEqual(medium["max_rocks"], 12)
+        self.assertEqual(hard["max_rocks"], 16)
+        self.assertEqual(field.max_rocks, 16)
 
     def test_reset_requires_confirmation(self):
         from options_menu import OptionsMenu
