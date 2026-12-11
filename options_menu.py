@@ -1,6 +1,6 @@
 import pygame
 from backgrounds import BACKGROUNDS, is_unlocked
-from constants import COLOR_HUD, COLOR_TEXT_DIM, SCREEN_WIDTH
+from constants import SCREEN_WIDTH
 from viewport import event_logical_pos
 from widgets import draw_glow_button
 
@@ -22,39 +22,54 @@ class OptionsMenu:
     def _layout(self):
         self.hits = []
         self.captions = []
-        self.back_rect = pygame.Rect((SCREEN_WIDTH - 420) // 2, 648, 420, 60)
-        self._section(78, "GAME", "difficulty", [("easy", "EASY"), ("medium", "MEDIUM"), ("hard", "HARD")])
-        self._section(168, "CONTROLS", "control", [("joystick", "JOYSTICK"), ("dpad", "D-PAD")])
-        self.captions.append((258, "GRAPHICS"))
-        self._background_row(278)
-        self._section(360, "GRAPHICS OPTIONS", "toggle", [("shake", "SHAKE"), ("fps", "FPS"), ("haptics", "VIBRATE")])
-        self._section(450, "AUDIO", "audio", [("vol_down", "-"), ("vol_up", "+"), ("mute", "MUTE")])
+        y = 58
+        y = self._section(y, "GAME", "difficulty", [("easy", "EASY"), ("medium", "MEDIUM"), ("hard", "HARD")])
+        y = self._section(y, "CONTROLS", "control", [("joystick", "JOYSTICK"), ("dpad", "D-PAD")])
+        y = self._section(y, "STICK SIZE", "joy_size", [("small", "SMALL"), ("medium", "MED"), ("large", "LARGE")])
+        self.captions.append((y, "GRAPHICS"))
+        y += self.small.get_height() + 8
+        self._background_row(y)
+        y += 58 + 8
+        y = self._section(y, "DISPLAY", "toggle", [("shake", "SHAKE"), ("fps", "FPS"), ("haptics", "VIBRATE")])
+        y = self._section(y, "AUDIO", "audio", [("vol_down", "-"), ("vol_up", "+"), ("mute", "MUTE")])
         if self.confirm_reset:
-            self._section(540, "ERASE HIGH SCORES?", "confirm", [("reset_no", "NO"), ("reset_yes", "YES, ERASE")])
+            y = self._section(y, "ERASE HIGH SCORES?", "confirm", [("reset_no", "NO"), ("reset_yes", "YES, ERASE")])
         else:
-            self._section(540, "OTHER", "reset", [("reset", "RESET SCORES")])
+            y = self._section(y, "OTHER", "reset", [("reset", "RESET SCORES")])
+        # Back sits under the last row, never on top of it.
+        self.back_rect = pygame.Rect((SCREEN_WIDTH - 420) // 2, y + 4, 420, 52)
 
     def _section(self, y, caption, group, items):
+        """Caption on its own line, then the buttons. Returns the y under the row."""
         self.captions.append((y, caption))
-        self._row(y + 18, group, items)
+        button_y = y + self.small.get_height() + 6
+        height = 46
+        self._row(button_y, group, items, height)
+        return button_y + height + 4
 
-    def _row(self, y, group, items):
+    def _row(self, y, group, items, height=52):
         gap = 14
-        width = min(280, (SCREEN_WIDTH - 80 - gap * (len(items) - 1)) // len(items))
+        labels = [self._label(group, key, 0)[0] for key, _unused in items]
+        text_width = max(self.font.size(label)[0] for label in labels)
+        # Wide enough for the words, and still a large touch target.
+        needed = text_width + 36
+        max_width = (SCREEN_WIDTH - 48 - gap * (len(items) - 1)) // len(items)
+        width = min(max_width, max(needed, 150))
         total = len(items) * width + (len(items) - 1) * gap
         x = (SCREEN_WIDTH - total) // 2
         for key, _label in items:
-            rect = pygame.Rect(x, y, width, 62)
+            rect = pygame.Rect(x, y, width, height)
             self.hits.append((group, key, rect))
             x += width + gap
 
     def _background_row(self, y):
         gap = 10
-        width = 150
-        total = len(BACKGROUNDS) * width + (len(BACKGROUNDS) - 1) * gap
+        count = len(BACKGROUNDS)
+        width = min(168, (SCREEN_WIDTH - 48 - gap * (count - 1)) // count)
+        total = count * width + (count - 1) * gap
         x = (SCREEN_WIDTH - total) // 2
         for bg in BACKGROUNDS:
-            rect = pygame.Rect(x, y, width, 70)
+            rect = pygame.Rect(x, y, width, 58)
             self.hits.append(("background", bg["id"], rect))
             x += width + gap
 
@@ -91,6 +106,9 @@ class OptionsMenu:
         elif group == "control":
             self.menu.control_style = key
             board.set_setting("control", key)
+        elif group == "joy_size":
+            self.menu.joy_size = key
+            board.set_setting("joy_size", key)
         elif group == "background":
             bg = next(item for item in BACKGROUNDS if item["id"] == key)
             if is_unlocked(bg, self.menu.best_score()):
@@ -137,10 +155,10 @@ class OptionsMenu:
         self.menu.leaderboard.set_setting("sfx_volume", self.menu.sfx_volume)
 
     def draw(self, screen):
-        title = self.button_font.render("OPTIONS", True, COLOR_HUD)
-        screen.blit(title, title.get_rect(center=(SCREEN_WIDTH // 2, 36)))
-        note = self.small.render("Skill only. No shop, ads, or battle pass.", True, COLOR_TEXT_DIM)
-        screen.blit(note, note.get_rect(center=(SCREEN_WIDTH // 2, 62)))
+        title = self.button_font.render("OPTIONS", True, "white")
+        screen.blit(title, title.get_rect(center=(SCREEN_WIDTH // 2, 28)))
+        note = self.small.render("Skill only. No shop, ads, or battle pass.", True, (180, 180, 180))
+        screen.blit(note, note.get_rect(center=(SCREEN_WIDTH // 2, 54)))
         for y, caption in self.captions:
             text = caption
             if caption == "AUDIO":
@@ -158,8 +176,8 @@ class OptionsMenu:
         draw_glow_button(screen, self.back_rect, "BACK", self.button_font, selected=False)
 
     def _caption(self, screen, y, text):
-        image = self.small.render(text, True, COLOR_TEXT_DIM)
-        screen.blit(image, image.get_rect(midleft=(36, y)))
+        image = self.small.render(text, True, (180, 180, 180))
+        screen.blit(image, image.get_rect(midtop=(SCREEN_WIDTH // 2, y)))
 
     def _selected(self, group, key):
         menu = self.menu
@@ -167,6 +185,8 @@ class OptionsMenu:
             return menu.difficulty == key
         if group == "control":
             return menu.control_style == key
+        if group == "joy_size":
+            return menu.joy_size == key
         if group == "background":
             return menu.background_id == key
         if group == "toggle":
@@ -185,6 +205,8 @@ class OptionsMenu:
             return key.upper(), None
         if group == "control":
             return "JOYSTICK" if key == "joystick" else "D-PAD", None
+        if group == "joy_size":
+            return {"small": "SMALL", "medium": "MED", "large": "LARGE"}.get(key, key.upper()), None
         if group == "background":
             bg = next(item for item in BACKGROUNDS if item["id"] == key)
             if is_unlocked(bg, best):

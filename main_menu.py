@@ -62,10 +62,13 @@ class MainMenu:
         self.control_style = self.leaderboard.get_setting("control", "joystick")
         if self.control_style not in ("joystick", "dpad"):
             self.control_style = "joystick"
+        self.joy_size = self.leaderboard.get_setting("joy_size", "large")
+        if self.joy_size not in ("small", "medium", "large"):
+            self.joy_size = "large"
         self.difficulty = normalize_difficulty(self.leaderboard.get_setting("difficulty", "medium"))
-        self.background_id = self.leaderboard.get_setting("background", "starfield")
+        self.background_id = self.leaderboard.get_setting("background", "classic")
         if not is_unlocked(background_by_id(self.background_id), self.best_score()):
-            self.background_id = "starfield"
+            self.background_id = "classic"
         self.screen_shake = bool(self.leaderboard.get_setting("screen_shake", False))
         self.show_fps = bool(self.leaderboard.get_setting("show_fps", False))
         self.haptics = bool(self.leaderboard.get_setting("haptics", False))
@@ -114,7 +117,7 @@ class MainMenu:
         hint = self.font_small.render(
             "Enter starts    O options    Esc back",
             True,
-            constants.COLOR_TEXT_DIM,
+            (180, 180, 180),
         )
         screen.blit(hint, hint.get_rect(center=(constants.SCREEN_WIDTH // 2, constants.SCREEN_HEIGHT - 28)))
 

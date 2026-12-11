@@ -2,6 +2,7 @@ import math
 
 import pygame
 import constants
+from analog_stick import shortest_turn
 from audio import play
 from circleshape import CircleShape
 from shot import Shot
@@ -38,6 +39,9 @@ class Player(CircleShape):
             "beam": False,
             "rotate_left": False,
             "rotate_right": False,
+            "stick_active": False,
+            "stick_heading": None,
+            "stick_thrust": 0.0,
         }
 
     def facing(self):
@@ -64,20 +68,12 @@ class Player(CircleShape):
             return
         if self.beam_timer > 0:
             self._draw_beam(screen)
-        if self.thrusting:
-            self._draw_flame(screen)
-        pygame.draw.polygon(screen, constants.COLOR_SHIP, self.triangle(), constants.LINE_WIDTH)
-
-    def _draw_flame(self, screen):
-        forward = self.facing()
-        tail = self.position - forward * (self.radius + 10)
-        pygame.draw.circle(screen, constants.COLOR_FLAME, tail, 5)
+        pygame.draw.polygon(screen, "white", self.triangle(), constants.LINE_WIDTH)
 
     def _draw_beam(self, screen):
         origin, direction, length = self.beam_segment()
         end = origin + direction * length
-        pygame.draw.line(screen, constants.COLOR_BEAM, origin, end, 6)
-        pygame.draw.line(screen, constants.COLOR_BEAM_CORE, origin, end, 2)
+        pygame.draw.line(screen, "white", origin, end, constants.LINE_WIDTH)
 
     def rotate(self, dt: float) -> None:
         self.rotation += constants.PLAYER_TURN_SPEED * dt
@@ -110,21 +106,32 @@ class Player(CircleShape):
             if self.invincible_timer <= 0:
                 self.invincible = False
 
-        if keys[pygame.K_a] or keys[pygame.K_LEFT] or touch.get("rotate_left"):
-            self.rotate(-dt)
-        if keys[pygame.K_d] or keys[pygame.K_RIGHT] or touch.get("rotate_right"):
-            self.rotate(dt)
-
-        thrusting = keys[pygame.K_w] or keys[pygame.K_UP] or touch.get("thrust")
-        reversing = keys[pygame.K_s] or keys[pygame.K_DOWN] or touch.get("reverse")
-        # Thrust wins if both are held, so a stuck reverse button cannot cancel the engine.
-        self.thrusting = bool(thrusting and not reversing)
-        if self.thrusting:
-            self._accelerate(dt)
-        elif reversing:
-            self._brake(dt)
+        # The stick is its own path. It never uses the d-pad's on/off flags.
+        if touch.get("stick_active"):
+            heading = touch.get("stick_heading")
+            if heading is not None:
+                self._steer_to_heading(heading, dt)
+            amount = float(touch.get("stick_thrust") or 0.0)
+            self.thrusting = amount > 0
+            if self.thrusting:
+                self._accelerate(dt, amount)
+            else:
+                self._coast(dt)
         else:
-            self._coast(dt)
+            if keys[pygame.K_a] or keys[pygame.K_LEFT] or touch.get("rotate_left"):
+                self.rotate(-dt)
+            if keys[pygame.K_d] or keys[pygame.K_RIGHT] or touch.get("rotate_right"):
+                self.rotate(dt)
+            thrusting = keys[pygame.K_w] or keys[pygame.K_UP] or touch.get("thrust")
+            reversing = keys[pygame.K_s] or keys[pygame.K_DOWN] or touch.get("reverse")
+            # Thrust wins if both are held, so a stuck reverse button cannot cancel the engine.
+            self.thrusting = bool(thrusting and not reversing)
+            if self.thrusting:
+                self._accelerate(dt, 1.0)
+            elif reversing:
+                self._brake(dt)
+            else:
+                self._coast(dt)
         self._clamp_speed()
         self.position += self.velocity * dt
 
@@ -132,9 +139,23 @@ class Player(CircleShape):
             self.beam_energy = min(1.0, self.beam_energy + dt / constants.BEAM_RECHARGE_SECONDS)
         self._handle_weapons(keys, touch)
 
-    def _accelerate(self, dt):
+    def _steer_to_heading(self, target, dt):
+        # Shortest way around the circle, faster when the error is larger,
+        # never past the target so it cannot oscillate.
+        error = shortest_turn(self.rotation, target)
+        rate = error * (constants.PLAYER_TURN_SPEED / 180.0)
+        if rate > constants.PLAYER_TURN_SPEED:
+            rate = constants.PLAYER_TURN_SPEED
+        elif rate < -constants.PLAYER_TURN_SPEED:
+            rate = -constants.PLAYER_TURN_SPEED
+        step = rate * dt
+        if abs(step) > abs(error):
+            step = error
+        self.rotation += step
+
+    def _accelerate(self, dt, amount=1.0):
         forward = self.facing()
-        self.velocity += forward * constants.PLAYER_ACCEL * dt
+        self.velocity += forward * constants.PLAYER_ACCEL * amount * dt
         self._align_to_nose(forward, dt)
         self._damp(constants.PLAYER_THRUST_DAMPING, dt)
 

@@ -3,8 +3,9 @@ import random
 import pygame
 from constants import SCREEN_HEIGHT, SCREEN_WIDTH
 
-# Two fields are free. The rest open when the saved best score reaches the milestone.
+# Classic is the original black screen. The others are optional.
 BACKGROUNDS = (
+    {"id": "classic", "name": "Classic", "unlock_score": 0},
     {"id": "starfield", "name": "Stars", "unlock_score": 0},
     {"id": "nebula", "name": "Nebula", "unlock_score": 0},
     {"id": "aurora", "name": "Aurora", "unlock_score": 1000},
@@ -46,6 +47,9 @@ def _paint(bg_id):
     # Fixed seeds so the picture does not shimmer every time the menu opens.
     rng = random.Random(bg_id)
     surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
+    if bg_id == "classic":
+        surface.fill("black")
+        return surface
     if bg_id == "nebula":
         _paint_nebula(surface, rng)
     elif bg_id == "aurora":

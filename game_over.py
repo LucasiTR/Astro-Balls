@@ -1,5 +1,5 @@
 import pygame
-from constants import COLOR_HUD, COLOR_TEXT_DIM, SCREEN_HEIGHT, SCREEN_WIDTH
+from constants import SCREEN_HEIGHT, SCREEN_WIDTH
 from viewport import event_logical_pos
 from widgets import draw_glow_button
 
@@ -97,23 +97,23 @@ class GameOverScreen:
         self.letters[slot] = _LETTERS[(index + delta) % len(_LETTERS)]
 
     def draw(self, screen):
-        title = self.big_font.render("GAME OVER", True, COLOR_HUD)
+        title = self.big_font.render("GAME OVER", True, "white")
         screen.blit(title, title.get_rect(center=(SCREEN_WIDTH // 2, 78)))
-        points = self.font.render(f"Score  {self.score}", True, COLOR_HUD)
+        points = self.font.render(f"Score  {self.score}", True, "white")
         screen.blit(points, points.get_rect(center=(SCREEN_WIDTH // 2, 140)))
         if self.qualifies:
-            hint = self.font.render("Name (optional)", True, COLOR_TEXT_DIM)
+            hint = self.font.render("Name (optional)", True, (180, 180, 180))
             screen.blit(hint, hint.get_rect(center=(SCREEN_WIDTH // 2, 176)))
             for slot in range(3):
                 cx = SCREEN_WIDTH // 2 + (slot - 1) * 110
-                letter = self.big_font.render(self.letters[slot], True, COLOR_HUD)
+                letter = self.big_font.render(self.letters[slot], True, "white")
                 screen.blit(letter, letter.get_rect(center=(cx, 316)))
             for _slot, delta, rect in self.arrows:
                 # Plus moves toward Z, minus toward A. Short labels fit the small targets.
                 label = "+" if delta > 0 else "-"
                 draw_glow_button(screen, rect, label, self.font, selected=False)
         else:
-            hint = self.font.render("Tap a button to continue", True, COLOR_TEXT_DIM)
+            hint = self.font.render("Tap a button to continue", True, (180, 180, 180))
             screen.blit(hint, hint.get_rect(center=(SCREEN_WIDTH // 2, 240)))
         draw_glow_button(screen, self.again_rect, "PLAY AGAIN", self.button_font, selected=False)
         # Last button on the screen. Always available, even during name entry.

@@ -233,14 +233,23 @@ class TouchTests(unittest.TestCase):
             self.window,
             self.dest,
         )
-        left = (self.touch.joy_center[0] - 50, self.touch.joy_center[1])
+        from analog_stick import shortest_turn, stick_offset
+
+        # A modest push to the left is a heading, not a full "turn left" switch.
+        left_dx, left_dy = stick_offset(90, self.touch.joy_radius * 0.35)
+        left = (self.touch.joy_center[0] + left_dx, self.touch.joy_center[1] + left_dy)
         signals = self.touch.process_events(
             [pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=left, button=1)],
             self.window,
             self.dest,
         )
-        self.assertTrue(signals["rotate_left"])
+        self.assertTrue(signals["stick_active"])
+        self.assertFalse(signals["rotate_left"])
+        self.assertFalse(signals["rotate_right"])
         self.assertFalse(signals["shoot"])
+        self.assertAlmostEqual(shortest_turn(signals["stick_heading"], 90), 0, places=3)
+        self.assertGreater(signals["stick_thrust"], 0)
+        self.assertLess(signals["stick_thrust"], 0.4)
 
     def test_finger_thrust_button(self):
         center = self.touch.thrust_center
@@ -328,10 +337,13 @@ class BeamTests(unittest.TestCase):
 
 class BackgroundUnlockTests(unittest.TestCase):
     def test_milestones_unlock_backgrounds(self):
-        self.assertEqual([bg["id"] for bg in unlocked_backgrounds(0)], ["starfield", "nebula"])
+        self.assertEqual(
+            [bg["id"] for bg in unlocked_backgrounds(0)],
+            ["classic", "starfield", "nebula"],
+        )
         self.assertEqual(
             [bg["id"] for bg in unlocked_backgrounds(999)],
-            ["starfield", "nebula"],
+            ["classic", "starfield", "nebula"],
         )
         ids = [bg["id"] for bg in unlocked_backgrounds(1000)]
         self.assertIn("aurora", ids)
@@ -359,6 +371,99 @@ class BackgroundUnlockTests(unittest.TestCase):
             self.assertEqual(again.get_scores()[0]["name"], "ACE")
         finally:
             os.remove(handle.name)
+
+
+class AnalogStickTests(unittest.TestCase):
+    def test_angles_are_preserved_and_wrap_short(self):
+        from analog_stick import shortest_turn, stick_heading, stick_offset
+
+        for angle in (13, 197, 359):
+            dx, dy = stick_offset(angle, 80)
+            got = stick_heading(dx, dy)
+            self.assertAlmostEqual(shortest_turn(got, angle), 0, places=4)
+        # 10° to 350° is a 20° clockwise step, not a 340° spin.
+        self.assertAlmostEqual(shortest_turn(10, 350), -20, places=4)
+        self.assertAlmostEqual(shortest_turn(350, 10), 20, places=4)
+        self.assertLess(shortest_turn(0, 359), 0)
+        self.assertGreater(shortest_turn(0, 359), -2)
+
+    def test_small_deflection_is_small_and_continuous(self):
+        from analog_stick import stick_offset, stick_thrust
+
+        radius = 120
+        self.assertEqual(stick_thrust(radius * 0.05, radius), 0.0)
+        small = stick_thrust(radius * 0.25, radius)
+        mid = stick_thrust(radius * 0.55, radius)
+        full = stick_thrust(radius, radius)
+        self.assertGreater(small, 0)
+        self.assertLess(small, 0.25)
+        self.assertLess(mid, 0.55)
+        self.assertAlmostEqual(full, 1.0, places=3)
+        previous = 0.0
+        for step in range(1, 101):
+            amount = stick_thrust(radius * step / 100.0, radius)
+            self.assertGreaterEqual(amount, previous - 1e-9)
+            self.assertLess(amount - previous, 0.08)
+            previous = amount
+        # Neighboring headings differ by about one degree, never a quadrant jump.
+        from analog_stick import shortest_turn, stick_heading
+
+        previous_heading = None
+        for angle in range(360):
+            dx, dy = stick_offset(angle, radius)
+            heading = stick_heading(dx, dy)
+            if previous_heading is not None:
+                self.assertLess(abs(shortest_turn(previous_heading, heading)), 2.0)
+            previous_heading = heading
+
+    def test_ship_turns_toward_heading_without_overshoot(self):
+        player = Player(400, 200)
+        player.touch["stick_active"] = True
+        player.touch["stick_heading"] = 12
+        player.touch["stick_thrust"] = 0.15
+        player.update(1 / 60)
+        self.assertGreater(player.rotation, 0)
+        self.assertLess(player.rotation, 12)
+        slow = player.velocity.length()
+        player.touch["stick_thrust"] = 1.0
+        player.rotation = 12
+        player.velocity = pygame.Vector2(0, 0)
+        player.update(1 / 60)
+        self.assertGreater(player.velocity.length(), slow)
+        # A huge frame still must not spin past the target.
+        player.rotation = 0
+        player.touch["stick_heading"] = 8
+        player.touch["stick_thrust"] = 0
+        player.update(5)
+        self.assertAlmostEqual(player.rotation, 8, places=3)
+
+    def test_finger_outside_the_base_keeps_the_angle(self):
+        import math
+        from analog_stick import shortest_turn, stick_offset
+
+        touch = TouchController()
+        touch.set_joy_size("large")
+        dx, dy = stick_offset(197, touch.joy_radius * 3)
+        pos = (touch.joy_center[0] + dx, touch.joy_center[1] + dy)
+        # Start on the rim, then slide far outside. The grab must stick.
+        rim_dx, rim_dy = stick_offset(197, touch.joy_radius * 0.5)
+        start = (touch.joy_center[0] + rim_dx, touch.joy_center[1] + rim_dy)
+        window = (SCREEN_WIDTH, SCREEN_HEIGHT)
+        dest = fit_rect(window)
+        touch.process_events(
+            [pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=start, button=1)],
+            window,
+            dest,
+        )
+        motion = pygame.event.Event(pygame.MOUSEMOTION, pos=pos, rel=(0, 0), buttons=(1, 0, 0))
+        for _ in range(40):
+            signals = touch.process_events([motion], window, dest)
+        self.assertTrue(signals["stick_active"])
+        self.assertFalse(signals["rotate_left"])
+        self.assertAlmostEqual(shortest_turn(signals["stick_heading"], 197), 0, delta=1.0)
+        knob_dx = touch._knob_pos()[0] - touch.joy_center[0]
+        knob_dy = touch._knob_pos()[1] - touch.joy_center[1]
+        self.assertAlmostEqual(math.hypot(knob_dx, knob_dy), touch.joy_radius, delta=1.5)
 
 
 class OptionsAndGameOverTests(unittest.TestCase):
