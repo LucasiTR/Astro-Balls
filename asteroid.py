@@ -1,7 +1,15 @@
 import pygame
 import random
 from circleshape import CircleShape
-from constants import ASTEROID_MIN_RADIUS, LINE_WIDTH
+from constants import (
+    ASTEROID_MIN_RADIUS,
+    COLOR_ASTEROID_LARGE,
+    COLOR_ASTEROID_MED,
+    COLOR_ASTEROID_SMALL,
+    LINE_WIDTH,
+    SCREEN_HEIGHT,
+    SCREEN_WIDTH,
+)
 from logger import log_event
 
 min_radius = ASTEROID_MIN_RADIUS
@@ -12,9 +20,42 @@ class Asteroid(CircleShape):
 
     def update(self, dt: float) -> None:
         self.position += self.velocity * dt
+        # Off the screen and still heading out. Rocks do not wrap.
+        if self._is_leaving():
+            self.kill()
+
+    def _is_leaving(self):
+        x = self.position.x
+        y = self.position.y
+        radius = self.radius
+        vx = self.velocity.x
+        vy = self.velocity.y
+        off_left = x + radius < 0
+        off_right = x - radius > SCREEN_WIDTH
+        off_top = y + radius < 0
+        off_bottom = y - radius > SCREEN_HEIGHT
+        if not (off_left or off_right or off_top or off_bottom):
+            return False
+        # A rock that has left but is moving back toward the screen stays.
+        if off_left and vx > 0:
+            return False
+        if off_right and vx < 0:
+            return False
+        if off_top and vy > 0:
+            return False
+        if off_bottom and vy < 0:
+            return False
+        return True
+
+    def color(self):
+        if self.radius <= ASTEROID_MIN_RADIUS:
+            return COLOR_ASTEROID_SMALL
+        if self.radius <= ASTEROID_MIN_RADIUS * 2:
+            return COLOR_ASTEROID_MED
+        return COLOR_ASTEROID_LARGE
 
     def draw(self, screen) -> None:
-        pygame.draw.circle(screen, "white", self.position, self.radius, LINE_WIDTH)
+        pygame.draw.circle(screen, self.color(), self.position, self.radius, LINE_WIDTH)
 
     def split(self):
         self.kill()

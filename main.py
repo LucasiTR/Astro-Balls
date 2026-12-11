@@ -1,24 +1,41 @@
 import os
+import random
 
 import pygame
 from asteroid import Asteroid
-from asteroidfield import AsteroidField
+from asteroidfield import AsteroidField, nudge_spawn_rocks, spawn_blocked
 from audio import init as init_audio
 from audio import play
+from audio import set_output
+from backgrounds import BackgroundField
 from constants import (
     ASTEROID_MIN_RADIUS,
+    COLOR_BG,
+    COLOR_BEAM_READY,
+    COLOR_BEAM_WAIT,
+    COLOR_EXPLOSION,
+    COLOR_HUD,
+    COLOR_TEXT_DIM,
     PLAYER_RESPAWN_SECONDS,
+    RESPAWN_READY_SECONDS,
+    RESPAWN_SAFE_RADIUS,
+    RESPAWN_SPAWN_GUARD_SECONDS,
     SCREEN_HEIGHT,
     SCREEN_WIDTH,
 )
 from controls import TouchController
+from difficulty import apply_to_field, difficulty_rules
+from game_over import GameOverScreen
+from haptics import pulse as haptic_pulse
 from logger import log_event, log_state
-from main_menu import MainMenu, load_font
+from main_menu import MainMenu, load_font, main_menu_rects
+from options_menu import OptionsMenu
 from player import Player
 from shot import Shot
 from viewport import fit_rect, present
 
 MENU = "MENU"
+OPTIONS = "OPTIONS"
 PLAYING = "PLAYING"
 SCORES = "SCORES"
 GAME_OVER = "GAME_OVER"
@@ -29,7 +46,7 @@ def is_android_device() -> bool:
     return "ANDROID_ARGUMENT" in os.environ or "ANDROID_PRIVATE" in os.environ
 
 
-def begin_round(updatable, drawable, shots, asteroids):
+def begin_round(updatable, drawable, shots, asteroids, difficulty="medium"):
     """Build a fresh board. Containers have to be real groups before the sprites are created."""
     updatable.empty()
     drawable.empty()
@@ -40,7 +57,8 @@ def begin_round(updatable, drawable, shots, asteroids):
     Asteroid.containers = (asteroids, updatable, drawable)
     AsteroidField.containers = updatable
     player = Player(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2)
-    AsteroidField()
+    field = AsteroidField()
+    apply_to_field(field, difficulty)
     return player
 
 
@@ -65,11 +83,11 @@ def _post_demo_events(frame, state):
     if os.environ.get("ASTRO_DEMO") != "1":
         return
     if state == MENU and frame == 8:
-        play_button = (SCREEN_WIDTH // 2 - 160, SCREEN_HEIGHT // 2 + 40)
+        play_button = main_menu_rects()["play"].center
         pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=play_button, button=1))
     if state == PLAYING and frame == 12:
-        # Up and to the right of the stick: turn right and thrust. Held until a button-up.
-        stick = (190, SCREEN_HEIGHT - 200)
+        # Near the rim of the large stick: up and to the right, so thrust is strong.
+        stick = (230, SCREEN_HEIGHT - 250)
         pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=stick, button=1))
         fire = (SCREEN_WIDTH - 250, SCREEN_HEIGHT - 120)
         pygame.event.post(
@@ -114,20 +132,65 @@ def _foreground_event(event) -> bool:
     return any(event.type == getattr(pygame, name) for name in names if hasattr(pygame, name))
 
 
-def _draw_game_over(surface, font, big_font, score, initials, qualifies):
-    surface.fill("black")
-    title = big_font.render("GAME OVER", True, "white")
-    surface.blit(title, title.get_rect(center=(SCREEN_WIDTH // 2, 180)))
-    points = font.render(f"Score  {score}", True, "white")
-    surface.blit(points, points.get_rect(center=(SCREEN_WIDTH // 2, 280)))
-    if qualifies:
-        shown = (initials + "_")[:3]
-        prompt = font.render(f"Initials  {shown}", True, (120, 220, 255))
-        surface.blit(prompt, prompt.get_rect(center=(SCREEN_WIDTH // 2, 360)))
-        help_line = font.render("Type 3 letters, then Enter", True, (180, 180, 180))
+def _spawn_explosion(explosions, pos):
+    explosions.append({"pos": pygame.Vector2(pos), "life": 0.35, "max": 0.35, "radius": 16})
+
+
+def _draw_explosions(surface, explosions):
+    for exp in explosions:
+        # Life counts down, so the ring grows as the burst fades. No full-screen veil.
+        grown = exp["radius"] * (1.4 + (1.0 - exp["life"] / exp["max"]))
+        pygame.draw.circle(surface, COLOR_EXPLOSION, exp["pos"], max(2, int(grown)), 2)
+
+
+def format_fps(fps, frame_ms):
+    """Achieved rate, plus how long the last frame took to draw.
+
+    The milliseconds are work time, not the pause that holds the game at 60.
+    A phone that is keeping up still shows a small ms number next to 60 FPS.
+    """
+    # pygame's clock reports whole milliseconds, so a very fast frame would read 0.
+    timing = f"{int(frame_ms)} ms" if frame_ms >= 1 else "<1 ms"
+    return f"{int(fps)} FPS  {timing}"
+
+
+def _draw_hud(surface, font, score, lives, player, difficulty):
+    tag = difficulty_rules(difficulty)["label"]
+    score_surface = font.render(f"Score  {score}  {tag}", True, COLOR_HUD)
+    lives_surface = font.render(f"Lives  {lives}", True, COLOR_HUD)
+    surface.blit(score_surface, (16, 12))
+    surface.blit(lives_surface, (16, 44))
+    if player is None:
+        return
+    if player.beam_timer > 0:
+        label, color = "BEAM ON", COLOR_BEAM_READY
+    elif player.beam_is_ready():
+        label, color = "BEAM READY", COLOR_BEAM_READY
+    elif score < 2000:
+        label, color = "BEAM 2000", COLOR_BEAM_WAIT
     else:
-        help_line = font.render("Enter returns to the menu", True, (180, 180, 180))
-    surface.blit(help_line, help_line.get_rect(center=(SCREEN_WIDTH // 2, 440)))
+        label, color = f"BEAM {int(player.beam_energy * 100)}%", COLOR_BEAM_WAIT
+    beam_text = font.render(label, True, color)
+    surface.blit(beam_text, beam_text.get_rect(topright=(SCREEN_WIDTH - 16, 12)))
+    bar = pygame.Rect(SCREEN_WIDTH - 116, 48, 100, 8)
+    pygame.draw.rect(surface, COLOR_BEAM_WAIT, bar, 1)
+    fill = bar.inflate(0, 0)
+    fill.width = int(100 * player.beam_energy)
+    if fill.width > 0:
+        pygame.draw.rect(surface, COLOR_BEAM_READY, fill)
+
+
+def _field(updatable):
+    for sprite in updatable:
+        if isinstance(sprite, AsteroidField):
+            return sprite
+    return None
+
+
+def _award_split(asteroid, score):
+    play("asteroid")
+    log_event("asteroid_shot")
+    return score + asteroid.score(ASTEROID_MIN_RADIUS)
 
 
 def main():
@@ -148,9 +211,14 @@ def main():
     game_surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
     clock = pygame.time.Clock()
     menu = MainMenu()
+    options = OptionsMenu(menu)
+    game_over = GameOverScreen(load_font(28, bold=True), load_font(64, bold=True), menu.font_button)
     touch = TouchController()
-    font = load_font(28)
-    big_font = load_font(64)
+    backgrounds = BackgroundField()
+    font = load_font(28, bold=True)
+    explosions = []
+    shake_left = 0.0
+    set_output(menu.sfx_volume, menu.muted)
 
     updatable = pygame.sprite.Group()
     drawable = pygame.sprite.Group()
@@ -160,11 +228,10 @@ def main():
     state = MENU
     player = None
     score = 0
-    lives = 3
+    lives = difficulty_rules(menu.difficulty)["lives"]
     respawn_timer = 0.0
+    respawn_hold = 0.0
     player_alive = False
-    initials = ""
-    qualifies = False
     paused = False
     fullscreen = is_android_device()
     dt = 0.0
@@ -208,30 +275,53 @@ def main():
                 escaped = True
         if quit_game:
             return stats
-        if escaped:
+        if escaped and state != GAME_OVER:
+            # Game over handles Back itself so a high score can still be saved.
             if state == MENU:
                 return stats
+            if state == OPTIONS:
+                options.confirm_reset = False
+                options._layout()
+                set_output(menu.sfx_volume, menu.muted)
             state = MENU
             touch.clear()
 
         dest = fit_rect(screen.get_size())
-        game_surface.fill("black")
+        try:
+            backgrounds.draw(game_surface, menu.background_id, menu.twinkle, dt)
+        except pygame.error:
+            game_surface.fill(COLOR_BG)
+        for exp in explosions:
+            exp["life"] -= dt
+        explosions[:] = [exp for exp in explosions if exp["life"] > 0]
 
         if state == MENU:
             if not escaped:
                 choice = menu.process_events(events, screen.get_size(), dest)
                 if choice == PLAYING:
-                    player = begin_round(updatable, drawable, shots, asteroids)
+                    player = begin_round(updatable, drawable, shots, asteroids, menu.difficulty)
                     score = 0
-                    lives = 3
+                    lives = difficulty_rules(menu.difficulty)["lives"]
                     respawn_timer = 0.0
                     player_alive = True
+                    explosions.clear()
                     touch.clear()
                     state = PLAYING
                 elif choice == SCORES:
                     state = SCORES
+                elif choice == OPTIONS:
+                    state = OPTIONS
             if state == MENU:
                 menu.draw(game_surface)
+
+        elif state == OPTIONS:
+            if not escaped:
+                choice = options.handle(events, screen.get_size(), dest, escaped=False)
+                if choice == MENU:
+                    set_output(menu.sfx_volume, menu.muted)
+                    state = MENU
+            if state == OPTIONS:
+                options.draw(game_surface)
 
         elif state == SCORES:
             if not escaped:
@@ -244,10 +334,16 @@ def main():
                 menu.draw_scores(game_surface)
 
         elif state == PLAYING:
-            signals = touch.process_events(events, screen.get_size(), dest)
+            touch.set_style(menu.control_style)
+            touch.set_joy_size(menu.joy_size)
+            signals = touch.process_events(events, screen.get_size(), dest, dt)
             if player_alive and player is not None:
                 player.touch = signals
+                player.score = score
             if not paused:
+                field = _field(updatable)
+                if field is not None and player is not None and player_alive:
+                    field.guard_position = player.position
                 updatable.update(dt)
                 hit_player = False
                 for asteroid in list(asteroids):
@@ -256,10 +352,14 @@ def main():
                         and not hit_player
                         and player is not None
                         and not player.invincible
-                        and asteroid.collides_with(player)
+                        and player.overlaps(asteroid)
                     ):
                         hit_player = True
                         play("explosion")
+                        if menu.haptics:
+                            haptic_pulse(50)
+                        if menu.screen_shake:
+                            shake_left = 0.22
                         lives -= 1
                         log_event("player_hit", lives=lives, score=score)
                         player.kill()
@@ -267,35 +367,77 @@ def main():
                         if lives <= 0:
                             log_event("game_over", score=score)
                             qualifies = menu.leaderboard.is_high_score(score)
-                            initials = ""
+                            game_over.begin(score, qualifies)
                             state = GAME_OVER
                         else:
                             respawn_timer = PLAYER_RESPAWN_SECONDS
+                            respawn_hold = 0.0
                     if not asteroid.alive():
                         continue
                     for shot in list(shots):
                         if asteroid.collides_with(shot):
-                            log_event("asteroid_shot")
-                            play("asteroid")
-                            score += asteroid.score(ASTEROID_MIN_RADIUS)
+                            score = _award_split(asteroid, score)
+                            _spawn_explosion(explosions, asteroid.position)
+                            if menu.screen_shake:
+                                shake_left = 0.12
                             shot.kill()
                             asteroid.split()
                             break
-                if state == PLAYING and not player_alive and lives > 0:
-                    respawn_timer -= dt
-                    if respawn_timer <= 0 and player is not None:
-                        player.respawn(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2)
-                        player.add(updatable, drawable)
-                        player_alive = True
+                if (
+                    state == PLAYING
+                    and player is not None
+                    and player.beam_fired
+                ):
+                    for asteroid in list(asteroids):
+                        if not asteroid.alive():
+                            continue
+                        if player.beam_hits(asteroid):
+                            score = _award_split(asteroid, score)
+                            log_event("asteroid_beam")
+                            _spawn_explosion(explosions, asteroid.position)
+                            asteroid.split()
+                    player.beam_fired = False
+                if state == PLAYING and not player_alive and lives > 0 and player is not None:
+                    center = pygame.Vector2(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2)
+                    if respawn_timer > 0:
+                        respawn_timer -= dt
+                    else:
+                        if spawn_blocked(asteroids, center, RESPAWN_SAFE_RADIUS):
+                            nudge_spawn_rocks(asteroids, center, dt)
+                        clear = not spawn_blocked(asteroids, center, RESPAWN_SAFE_RADIUS)
+                        respawn_hold += dt
+                        if clear or respawn_hold >= RESPAWN_READY_SECONDS:
+                            player.respawn(center.x, center.y)
+                            player.add(updatable, drawable)
+                            player_alive = True
+                            respawn_hold = 0.0
+                            field = _field(updatable)
+                            if field is not None:
+                                field.guard_timer = RESPAWN_SPAWN_GUARD_SECONDS
+                                field.guard_position = pygame.Vector2(center)
 
             for obj in drawable:
                 obj.draw(game_surface)
-            score_surface = font.render(f"Score  {score}", True, "white")
-            lives_surface = font.render(f"Lives  {lives}", True, "white")
-            game_surface.blit(score_surface, (16, 12))
-            game_surface.blit(lives_surface, (16, 44))
+            _draw_explosions(game_surface, explosions)
+            if shake_left > 0 and menu.screen_shake:
+                shake_left = max(0.0, shake_left - dt)
+                ox = random.randint(-5, 5)
+                oy = random.randint(-4, 4)
+                snapped = game_surface.copy()
+                backgrounds.draw(game_surface, menu.background_id, menu.twinkle, 0.0)
+                game_surface.blit(snapped, (ox, oy))
+            else:
+                shake_left = 0.0
+            _draw_hud(game_surface, font, score, lives, player, menu.difficulty)
+            if menu.show_fps:
+                fps_text = font.render(format_fps(clock.get_fps(), clock.get_rawtime()), True, COLOR_TEXT_DIM)
+                game_surface.blit(fps_text, fps_text.get_rect(midtop=(SCREEN_WIDTH // 2, 8)))
             if not player_alive and lives > 0 and state == PLAYING:
-                wait = font.render(f"Respawn in {max(respawn_timer, 0):.0f}", True, "white")
+                if respawn_timer > 0:
+                    cue = f"Respawn in {max(respawn_timer, 0):.0f}"
+                else:
+                    cue = "READY"
+                wait = font.render(cue, True, COLOR_HUD)
                 game_surface.blit(wait, wait.get_rect(center=(SCREEN_WIDTH // 2, 48)))
             touch.draw(game_surface)
             stats["score"] = score
@@ -307,20 +449,36 @@ def main():
                     stats["moved"] = True
 
         elif state == GAME_OVER:
-            if not escaped:
-                for event in events:
-                    if event.type != pygame.KEYDOWN:
-                        continue
-                    if event.key == pygame.K_RETURN:
-                        if qualifies:
-                            menu.leaderboard.add_score(initials or "PLY", score)
-                        state = MENU
-                    elif event.key == pygame.K_BACKSPACE:
-                        initials = initials[:-1]
-                    elif event.unicode and event.unicode.isalnum() and len(initials) < 3:
-                        initials += event.unicode.upper()
+            # Touch, Enter, Escape, and the Android back key can all leave.
+            # Nothing here waits on a keyboard that a phone does not have.
+            action = game_over.handle(events, screen.get_size(), dest, escaped=escaped)
+            if action in ("menu", "again"):
+                if game_over.qualifies and not game_over.saved:
+                    menu.leaderboard.add_score(
+                        game_over.name_to_save(), score, menu.difficulty
+                    )
+                    game_over.saved = True
+                if action == "again":
+                    player = begin_round(updatable, drawable, shots, asteroids, menu.difficulty)
+                    score = 0
+                    lives = difficulty_rules(menu.difficulty)["lives"]
+                    respawn_timer = 0.0
+                    player_alive = True
+                    explosions.clear()
+                    touch.clear()
+                    state = PLAYING
+                else:
+                    updatable.empty()
+                    drawable.empty()
+                    shots.empty()
+                    asteroids.empty()
+                    explosions.clear()
+                    player = None
+                    player_alive = False
+                    touch.clear()
+                    state = MENU
             if state == GAME_OVER:
-                _draw_game_over(game_surface, font, big_font, score, initials, qualifies)
+                game_over.draw(game_surface)
 
         present(screen, game_surface, dest)
         if frame == 3:
