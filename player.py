@@ -60,7 +60,10 @@ class Player(CircleShape):
         self.flame_level = 0.0
         self.embers = []
         self.score = 0
-        self.beam_energy = 1.0
+        self.fire_mode = "tap"
+        self.stick_mode = "flight"
+        # Next score that arms the beam. Doubles after each shot. A new ship starts at 2000.
+        self.beam_mark = constants.BEAM_UNLOCK_SCORE
         self.beam_timer = 0.0
         self.beam_fired = False
         # Filled each frame from the keyboard and the on-screen controls.
@@ -74,6 +77,8 @@ class Player(CircleShape):
             "stick_active": False,
             "stick_heading": None,
             "stick_thrust": 0.0,
+            "stick_x": 0.0,
+            "stick_y": 0.0,
         }
 
     def facing(self):
@@ -91,8 +96,25 @@ class Player(CircleShape):
         self.invincible = True
         self.invincible_timer = Player.INVINCIBILITY_DURATION
 
-    def beam_is_ready(self):
-        return self.score >= constants.BEAM_UNLOCK_SCORE and self.beam_energy >= 1.0
+    def beam_is_ready(self, score=None):
+        # One charge at a time. The beam has to finish before the next one can start.
+        if self.beam_timer > 0:
+            return False
+        if score is None:
+            score = self.score
+        return score >= self.beam_mark
+
+    def beam_progress(self, score=None):
+        """How far the score is from the previous mark to the next one, 0..1."""
+        if score is None:
+            score = self.score
+        previous = self.beam_mark // 2
+        if previous < constants.BEAM_UNLOCK_SCORE:
+            previous = 0
+        span = self.beam_mark - previous
+        if span <= 0:
+            return 1.0
+        return max(0.0, min(1.0, (score - previous) / span))
 
     def beam_segment(self):
         origin = self.position + self.facing() * self.radius
@@ -211,18 +233,25 @@ class Player(CircleShape):
         self.rotation += constants.PLAYER_TURN_SPEED * dt
 
     def shoot(self):
+        # Classic mode. Tap mode does not use this timer.
         if self.shoot_timer > 0:
             return
         self.shoot_timer = constants.PLAYER_SHOOT_COOLDOWN_SECONDS
+        self._emit_shot()
+
+    def _emit_shot(self):
         shot = Shot(self.position.x, self.position.y)
         shot.velocity = self.facing() * constants.PLAYER_SHOOT_SPEED
         play("laser")
 
     def _fire_beam(self):
-        # Spend the whole meter so the beam cannot be held down for free.
-        self.beam_energy = 0.0
+        # One press. It stays on for the full visible time, and a second press does nothing.
         self.beam_timer = constants.BEAM_VISIBLE_SECONDS
         self.beam_fired = True
+        # Step the next charge past the score so extra points are not saved up as charges.
+        self.beam_mark *= 2
+        while self.beam_mark <= self.score:
+            self.beam_mark *= 2
         play("laser")
 
     def update(self, dt: float) -> None:
@@ -232,9 +261,6 @@ class Player(CircleShape):
         self.beam_fired = False
         if self.beam_timer > 0:
             self.beam_timer = max(0.0, self.beam_timer - dt)
-        elif self.beam_energy < 1.0:
-            # The meter waits until the beam is gone, then refills.
-            self.beam_energy = min(1.0, self.beam_energy + dt / constants.BEAM_RECHARGE_SECONDS)
 
         if self.invincible:
             self.invincible_timer -= dt
@@ -242,7 +268,7 @@ class Player(CircleShape):
                 self.invincible = False
 
         # The stick is its own path. It never uses the d-pad's on/off flags.
-        if touch.get("stick_active"):
+        if touch.get("stick_active") and self.stick_mode == "heading":
             heading = touch.get("stick_heading")
             amount = float(touch.get("stick_thrust") or 0.0)
             # Pulling the stick straight behind the nose brakes. It does not spin the ship.
@@ -259,6 +285,9 @@ class Player(CircleShape):
                     self._accelerate(dt, amount)
                 else:
                     self._coast(dt)
+        elif touch.get("stick_active"):
+            # Flight stick: up the screen is always forward, whatever the nose is doing.
+            self._flight_stick(touch, dt)
         else:
             if keys[pygame.K_a] or keys[pygame.K_LEFT] or touch.get("rotate_left"):
                 self.rotate(-dt)
@@ -330,6 +359,24 @@ class Player(CircleShape):
             })
         self.embers = alive
 
+    def _flight_stick(self, touch, dt):
+        # +x turns clockwise. +y is away from the player and thrusts forward.
+        x_axis = float(touch.get("stick_x") or 0.0)
+        y_axis = float(touch.get("stick_y") or 0.0)
+        self.rotation += x_axis * constants.PLAYER_TURN_SPEED * dt
+        if y_axis > 0:
+            self.thrusting = True
+            self.thrust_amount = y_axis
+            self._accelerate(dt, y_axis)
+        elif y_axis < 0:
+            self.thrusting = False
+            self.thrust_amount = 0.0
+            self._brake(dt, -y_axis)
+        else:
+            self.thrusting = False
+            self.thrust_amount = 0.0
+            self._coast(dt)
+
     def _steer_to_heading(self, target, dt):
         # Shortest way around the circle, faster when the error is larger,
         # never past the target so it cannot oscillate.
@@ -392,15 +439,25 @@ class Player(CircleShape):
             self.velocity.scale_to_length(constants.PLAYER_MAX_SPEED)
 
     def _handle_weapons(self, keys, touch):
-        want_shot = keys[pygame.K_SPACE] or touch.get("shoot")
         # B is the keyboard beam key. Space and the FIRE button also fire it
         # once the meter is full, so the phone does not need a second control.
-        want_beam = keys[pygame.K_b] or touch.get("beam") or want_shot
+        if self.fire_mode == "classic":
+            want_shot = keys[pygame.K_SPACE] or touch.get("shoot")
+            want_beam = keys[pygame.K_b] or touch.get("beam") or want_shot
+            if self.beam_is_ready() and want_beam:
+                self._fire_beam()
+                return
+            if want_shot:
+                self.shoot()
+            return
+        # Tap mode: each press counted this frame is one shot. Holding adds none.
+        taps = int(touch.get("shoot_taps") or 0)
+        want_beam = keys[pygame.K_b] or touch.get("beam") or taps > 0
         if self.beam_is_ready() and want_beam:
             self._fire_beam()
             return
-        if want_shot:
-            self.shoot()
+        for _press in range(taps):
+            self._emit_shot()
 
     def triangle(self, offset=None) -> list[pygame.Vector2]:
         forward = self.facing()

@@ -40,7 +40,9 @@ class OptionsMenu:
         self.note_y = ui_px(54)
         y = ui_px(58)
         y = self._section(y, "GAME", "difficulty", [("easy", "EASY"), ("medium", "MEDIUM"), ("hard", "HARD")])
+        y = self._section(y, "FIRE MODE", "fire_mode", [("tap", "TAP 1:1"), ("classic", "CLASSIC")])
         y = self._section(y, "CONTROLS", "control", [("joystick", "JOYSTICK"), ("dpad", "D-PAD")])
+        y = self._section(y, "STICK MODE", "stick_mode", [("flight", "FLIGHT"), ("heading", "HEADING")])
         y = self._section(y, "STICK SIZE", "joy_size", [("small", "SMALL"), ("medium", "MED"), ("large", "LARGE")])
         self.captions.append((y, "GRAPHICS"))
         y += self.small.get_height() + ui_px(8)
@@ -153,6 +155,14 @@ class OptionsMenu:
             changed = self.menu.joy_size != key
             self.menu.joy_size = key
             board.set_setting("joy_size", key)
+        elif group == "fire_mode":
+            changed = self.menu.fire_mode != key
+            self.menu.fire_mode = key
+            board.set_setting("fire_mode", key)
+        elif group == "stick_mode":
+            changed = self.menu.stick_mode != key
+            self.menu.stick_mode = key
+            board.set_setting("stick_mode", key)
         elif group == "background":
             bg = next(item for item in BACKGROUNDS if item["id"] == key)
             if is_unlocked(bg, self.menu.best_score()):
@@ -240,6 +250,10 @@ class OptionsMenu:
             return menu.control_style == key
         if group == "joy_size":
             return menu.joy_size == key
+        if group == "fire_mode":
+            return menu.fire_mode == key
+        if group == "stick_mode":
+            return menu.stick_mode == key
         if group == "background":
             return menu.background_id == key
         if group == "toggle":
@@ -262,6 +276,10 @@ class OptionsMenu:
             return "JOYSTICK" if key == "joystick" else "D-PAD", None
         if group == "joy_size":
             return {"small": "SMALL", "medium": "MED", "large": "LARGE"}.get(key, key.upper()), None
+        if group == "fire_mode":
+            return "TAP 1:1" if key == "tap" else "CLASSIC", None
+        if group == "stick_mode":
+            return "FLIGHT" if key == "flight" else "HEADING", None
         if group == "background":
             bg = next(item for item in BACKGROUNDS if item["id"] == key)
             if is_unlocked(bg, best):

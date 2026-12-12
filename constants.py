@@ -41,10 +41,9 @@ RESPAWN_SAFE_RADIUS = 150.0
 RESPAWN_SPAWN_GUARD_SECONDS = 1.0
 RESPAWN_AIM_DEGREES = 18.0
 
-# Beam is a line weapon. It stays locked until the score reaches this.
+# Beam is a line weapon. The first charge is this score. Each use doubles it.
 BEAM_UNLOCK_SCORE = 2000
 BEAM_LENGTH = 760
-BEAM_RECHARGE_SECONDS = 4.5  # starts only after the beam turns off
 BEAM_VISIBLE_SECONDS = 5.0
 BEAM_WIDTH = 12  # twice the old 6px line
 BEAM_CORE_WIDTH = 4

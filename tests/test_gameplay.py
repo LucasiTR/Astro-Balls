@@ -14,6 +14,7 @@ from constants import (
     ASTEROID_MIN_RADIUS,
     PLAYER_BRAKE_STRENGTH,
     PLAYER_MAX_SPEED,
+    PLAYER_TURN_SPEED,
     SCREEN_HEIGHT,
     SCREEN_WIDTH,
 )
@@ -173,6 +174,29 @@ class PlayerTests(unittest.TestCase):
         player.shoot()
         self.assertEqual(len(self.shots), 2)
 
+    def test_tap_fire_is_one_shot_per_press_and_classic_holds(self):
+        player = Player(200, 200)
+        self.assertEqual(player.fire_mode, "tap")
+        player.touch["shoot_taps"] = 2
+        player.touch["shoot"] = True
+        player.update(1 / 60)
+        self.assertEqual(len(self.shots), 2)
+        player.touch["shoot_taps"] = 0
+        player.update(0.5)
+        self.assertEqual(len(self.shots), 2)
+
+        classic = Player(200, 200)
+        classic.fire_mode = "classic"
+        classic.touch["shoot"] = True
+        classic.touch["shoot_taps"] = 5
+        classic.update(0.05)
+        self.assertEqual(len(self.shots), 3)
+        classic.update(0.05)
+        self.assertEqual(len(self.shots), 3)
+        classic.shoot_timer = 0
+        classic.update(0.05)
+        self.assertEqual(len(self.shots), 4)
+
 
 class RoundSetupTests(unittest.TestCase):
     def test_player_joins_the_draw_and_update_groups(self):
@@ -250,6 +274,44 @@ class TouchTests(unittest.TestCase):
         self.assertAlmostEqual(shortest_turn(signals["stick_heading"], 90), 0, places=3)
         self.assertGreater(signals["stick_thrust"], 0)
         self.assertLess(signals["stick_thrust"], 0.4)
+        self.assertEqual(signals["shoot_taps"], 0)
+
+    def test_fire_taps_count_while_the_stick_is_held(self):
+        from analog_stick import stick_offset
+
+        stick_dx, stick_dy = stick_offset(40, self.touch.joy_radius * 0.7)
+        stick = (
+            self.touch.joy_center[0] + stick_dx,
+            self.touch.joy_center[1] + stick_dy,
+        )
+        fire = self.touch.fire_center
+
+        def finger(kind, finger_id, pos):
+            return pygame.event.Event(
+                kind,
+                finger_id=finger_id,
+                x=pos[0] / SCREEN_WIDTH,
+                y=pos[1] / SCREEN_HEIGHT,
+                dx=0,
+                dy=0,
+            )
+
+        signals = self.touch.process_events(
+            [
+                finger(pygame.FINGERDOWN, 1, stick),
+                finger(pygame.FINGERDOWN, 2, fire),
+                finger(pygame.FINGERUP, 2, fire),
+                finger(pygame.FINGERDOWN, 2, fire),
+            ],
+            self.window,
+            self.dest,
+        )
+        self.assertTrue(signals["stick_active"])
+        self.assertEqual(signals["shoot_taps"], 2)
+        held = self.touch.process_events([], self.window, self.dest)
+        self.assertTrue(held["stick_active"])
+        self.assertEqual(held["shoot_taps"], 0)
+        self.assertTrue(held["shoot"])
 
     def test_finger_thrust_button(self):
         center = self.touch.thrust_center
@@ -318,7 +380,6 @@ class BeamTests(unittest.TestCase):
 
         player = Player(200, 200)
         player.score = 1999
-        player.beam_energy = 1.0
         self.assertFalse(player.beam_is_ready())
         player.score = 2000
         self.assertTrue(player.beam_is_ready())
@@ -327,12 +388,75 @@ class BeamTests(unittest.TestCase):
         origin, direction, length = player.beam_segment()
         self.assertTrue(segment_hits_circle(origin, direction, length, ahead.position, ahead.radius))
         self.assertFalse(segment_hits_circle(origin, direction, length, aside.position, aside.radius))
-        # The FIRE flag is what the touch fire button sets.
-        player.touch["shoot"] = True
+        # A FIRE press this frame. Tap mode counts presses, not a held flag.
+        player.touch["shoot_taps"] = 1
         player.update(1 / 60)
         self.assertTrue(player.beam_fired)
+        self.assertGreater(player.beam_timer, 4.5)
+        self.assertEqual(player.beam_mark, 4000)
         self.assertFalse(player.beam_is_ready())
-        self.assertLess(player.beam_energy, 1.0)
+
+    def test_beam_marks_double_and_do_not_bank(self):
+        player = Player(100, 100)
+        self.assertEqual(player.beam_mark, 2000)
+        marks = []
+        for score in (2000, 4000, 8000, 16000):
+            player.score = score
+            player.beam_timer = 0
+            self.assertTrue(player.beam_is_ready())
+            player.touch["shoot_taps"] = 1
+            player.update(1 / 60)
+            player.touch["shoot_taps"] = 0
+            marks.append(player.beam_mark)
+            self.assertFalse(player.beam_is_ready())
+        self.assertEqual(marks, [4000, 8000, 16000, 32000])
+        # Points saved up before the shot skip ahead instead of stacking charges.
+        loaded = Player(100, 100)
+        loaded.score = 9000
+        self.assertTrue(loaded.beam_is_ready())
+        loaded.touch["shoot_taps"] = 1
+        loaded.update(1 / 60)
+        self.assertEqual(loaded.beam_mark, 16000)
+        loaded.beam_timer = 0
+        loaded.score = 12000
+        self.assertFalse(loaded.beam_is_ready())
+        loaded.score = 16000
+        self.assertTrue(loaded.beam_is_ready())
+        # A new ship starts over. Respawn keeps the mark from this run.
+        self.assertEqual(Player(0, 0).beam_mark, 2000)
+        loaded.respawn(50, 50)
+        self.assertEqual(loaded.beam_mark, 16000)
+
+    def test_beam_hits_every_frame_and_deletes_the_rock(self):
+        from main import apply_beam
+
+        player = Player(400, 300)
+        player.score = 2000
+        player.touch["shoot_taps"] = 1
+        player.update(1 / 60)
+        player.touch["shoot_taps"] = 0
+        # Beside the nose. Rotation 0 points down, so this rock is not in the beam yet.
+        rock = Asteroid(560, 300, ASTEROID_MIN_RADIUS * 3)
+        self.assertEqual(len(self.group), 1)
+        explosions = []
+        score = apply_beam(player, self.group, explosions, player.score)
+        self.assertTrue(rock.alive())
+        self.assertEqual(score, player.score)
+        # Turn the ship onto the rock while the beam is still up.
+        player.rotation = -90
+        score = apply_beam(player, self.group, explosions, score)
+        self.assertFalse(rock.alive())
+        self.assertEqual(len(self.group), 0)
+        self.assertEqual(score, player.score + rock.score(ASTEROID_MIN_RADIUS))
+        self.assertEqual(len(explosions), 1)
+        # A second press during the beam does not restart it or move the mark.
+        mark = player.beam_mark
+        timer = player.beam_timer
+        player.touch["shoot_taps"] = 1
+        player.update(0.2)
+        self.assertEqual(player.beam_mark, mark)
+        self.assertLess(player.beam_timer, timer)
+        self.assertGreater(player.beam_timer, 4.0)
 
 
 class BackgroundUnlockTests(unittest.TestCase):
@@ -428,6 +552,15 @@ class TwinkleTests(unittest.TestCase):
         options._activate("toggle", "twinkle")
         self.assertFalse(menu.twinkle)
         self.assertFalse(MainMenu(board).twinkle)
+        self.assertEqual(menu.fire_mode, "tap")
+        self.assertEqual(menu.stick_mode, "flight")
+        options._activate("fire_mode", "classic")
+        options._activate("stick_mode", "heading")
+        self.assertEqual(menu.fire_mode, "classic")
+        self.assertEqual(menu.stick_mode, "heading")
+        again = MainMenu(board)
+        self.assertEqual(again.fire_mode, "classic")
+        self.assertEqual(again.stick_mode, "heading")
 
 
 class ShipWrapTests(unittest.TestCase):
@@ -522,6 +655,7 @@ class FairPlayTests(unittest.TestCase):
         self.assertFalse(stick_in_rear_cone(200, 90))
 
         inside = Player(400, 300)
+        inside.stick_mode = "heading"
         inside.rotation = 200
         inside.touch["stick_active"] = True
         inside.touch["stick_heading"] = 350
@@ -531,6 +665,7 @@ class FairPlayTests(unittest.TestCase):
         self.assertLess(inside.velocity.dot(inside.facing()), 0)
 
         outside = Player(400, 300)
+        outside.stick_mode = "heading"
         outside.touch["stick_active"] = True
         outside.touch["stick_heading"] = 90
         outside.touch["stick_thrust"] = 1.0
@@ -543,6 +678,7 @@ class FairPlayTests(unittest.TestCase):
         full.velocity = pygame.Vector2(0, 200)
         light.velocity = pygame.Vector2(0, 200)
         for ship, amount in ((full, 1.0), (light, 0.25)):
+            ship.stick_mode = "heading"
             ship.rotation = 0
             ship.touch["stick_active"] = True
             ship.touch["stick_heading"] = 180
@@ -554,26 +690,22 @@ class FairPlayTests(unittest.TestCase):
         self.assertGreater(light.velocity.y, full.velocity.y)
 
     def test_shield_lasts_the_full_time_while_firing(self):
-        from constants import BEAM_RECHARGE_SECONDS, BEAM_VISIBLE_SECONDS, RESPAWN_SHIELD_SECONDS
+        from constants import BEAM_VISIBLE_SECONDS, RESPAWN_SHIELD_SECONDS
 
         player = Player(200, 200)
         player.respawn(200, 200)
         self.assertEqual(player.invincible_timer, RESPAWN_SHIELD_SECONDS)
         self.assertGreaterEqual(RESPAWN_SHIELD_SECONDS, 2.5)
         player.touch["thrust"] = True
-        player.touch["shoot"] = True
+        player.touch["shoot_taps"] = 1
         player.score = 2500
-        player.beam_energy = 1.0
         player.update(1.0)
         self.assertTrue(player.invincible)
         self.assertAlmostEqual(player.invincible_timer, RESPAWN_SHIELD_SECONDS - 1.0, delta=0.02)
         self.assertGreaterEqual(BEAM_VISIBLE_SECONDS, 5.0)
         self.assertGreater(player.beam_timer, 3.5)
-        self.assertEqual(player.beam_energy, 0.0)
-        player.beam_timer = 0
-        player.touch["shoot"] = False
-        player.update(0.45)
-        self.assertAlmostEqual(player.beam_energy, 0.45 / BEAM_RECHARGE_SECONDS, delta=0.02)
+        self.assertEqual(player.beam_mark, 4000)
+        self.assertFalse(player.beam_is_ready())
 
     def test_rocks_leave_the_screen_and_respawn_stays_clear(self):
         from asteroidfield import nudge_spawn_rocks, spawn_blocked, spawn_threatens_ship
@@ -765,6 +897,7 @@ class AnalogStickTests(unittest.TestCase):
 
     def test_ship_turns_toward_heading_without_overshoot(self):
         player = Player(400, 200)
+        player.stick_mode = "heading"
         player.touch["stick_active"] = True
         player.touch["stick_heading"] = 12
         player.touch["stick_thrust"] = 0.15
@@ -783,6 +916,44 @@ class AnalogStickTests(unittest.TestCase):
         player.touch["stick_thrust"] = 0
         player.update(5)
         self.assertAlmostEqual(player.rotation, 8, places=3)
+
+    def test_flight_stick_ignores_heading(self):
+        from analog_stick import stick_axis
+
+        radius = 120
+        self.assertEqual(stick_axis(radius * 0.05, radius), 0.0)
+        self.assertEqual(stick_axis(-radius * 0.08, radius), 0.0)
+        self.assertAlmostEqual(stick_axis(radius, radius), 1.0, places=3)
+        self.assertAlmostEqual(stick_axis(-radius, radius), -1.0, places=3)
+        self.assertLess(abs(stick_axis(radius * 0.4, radius)), 0.4)
+
+        for rotation in (0, 90, 200):
+            forward = Player(400, 300)
+            forward.rotation = rotation
+            forward.touch["stick_active"] = True
+            forward.touch["stick_y"] = 1.0
+            forward.update(0.2)
+            self.assertEqual(forward.rotation, rotation)
+            self.assertGreater(forward.velocity.dot(forward.facing()), 0)
+
+            backward = Player(400, 300)
+            backward.rotation = rotation
+            backward.touch["stick_active"] = True
+            backward.touch["stick_y"] = -1.0
+            backward.update(0.2)
+            self.assertEqual(backward.rotation, rotation)
+            self.assertLess(backward.velocity.dot(backward.facing()), 0)
+
+        right = Player(400, 300)
+        right.touch["stick_active"] = True
+        right.touch["stick_x"] = 1.0
+        right.update(1.0)
+        self.assertAlmostEqual(right.rotation, PLAYER_TURN_SPEED, delta=0.5)
+        left = Player(400, 300)
+        left.touch["stick_active"] = True
+        left.touch["stick_x"] = -1.0
+        left.update(0.1)
+        self.assertAlmostEqual(left.rotation, -PLAYER_TURN_SPEED * 0.1, delta=0.5)
 
     def test_finger_outside_the_base_keeps_the_angle(self):
         import math

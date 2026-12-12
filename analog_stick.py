@@ -42,6 +42,27 @@ def stick_offset(heading_degrees, amount=1.0):
     return (-math.sin(rad) * amount, math.cos(rad) * amount)
 
 
+def stick_axis(offset, radius):
+    """Signed stick response, from -1 to 1, for one axis.
+
+    The dead zone and the expo curve apply to this axis by itself, so a small
+    nudge stays small. Positive offset stays positive.
+    """
+    if radius <= 0:
+        return 0.0
+    travel = offset / radius
+    if travel > 1.0:
+        travel = 1.0
+    elif travel < -1.0:
+        travel = -1.0
+    magnitude = abs(travel)
+    if magnitude <= JOY_DEADZONE:
+        return 0.0
+    unit = (magnitude - JOY_DEADZONE) / (1.0 - JOY_DEADZONE)
+    shaped = unit ** JOY_EXPO
+    return shaped if travel > 0.0 else -shaped
+
+
 def stick_thrust(distance, radius):
     """0..1 thrust from how far the knob is from center. 0 inside the dead zone."""
     if radius <= 0:
