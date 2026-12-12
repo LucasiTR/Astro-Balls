@@ -62,7 +62,8 @@ class Player(CircleShape):
         self.score = 0
         self.fire_mode = "tap"
         self.stick_mode = "flight"
-        self.beam_energy = 1.0
+        # Next score that arms the beam. Doubles after each shot. A new ship starts at 2000.
+        self.beam_mark = constants.BEAM_UNLOCK_SCORE
         self.beam_timer = 0.0
         self.beam_fired = False
         # Filled each frame from the keyboard and the on-screen controls.
@@ -95,8 +96,25 @@ class Player(CircleShape):
         self.invincible = True
         self.invincible_timer = Player.INVINCIBILITY_DURATION
 
-    def beam_is_ready(self):
-        return self.score >= constants.BEAM_UNLOCK_SCORE and self.beam_energy >= 1.0
+    def beam_is_ready(self, score=None):
+        # One charge at a time. The beam has to finish before the next one can start.
+        if self.beam_timer > 0:
+            return False
+        if score is None:
+            score = self.score
+        return score >= self.beam_mark
+
+    def beam_progress(self, score=None):
+        """How far the score is from the previous mark to the next one, 0..1."""
+        if score is None:
+            score = self.score
+        previous = self.beam_mark // 2
+        if previous < constants.BEAM_UNLOCK_SCORE:
+            previous = 0
+        span = self.beam_mark - previous
+        if span <= 0:
+            return 1.0
+        return max(0.0, min(1.0, (score - previous) / span))
 
     def beam_segment(self):
         origin = self.position + self.facing() * self.radius
@@ -227,10 +245,13 @@ class Player(CircleShape):
         play("laser")
 
     def _fire_beam(self):
-        # Spend the whole meter so the beam cannot be held down for free.
-        self.beam_energy = 0.0
+        # One press. It stays on for the full visible time, and a second press does nothing.
         self.beam_timer = constants.BEAM_VISIBLE_SECONDS
         self.beam_fired = True
+        # Step the next charge past the score so extra points are not saved up as charges.
+        self.beam_mark *= 2
+        while self.beam_mark <= self.score:
+            self.beam_mark *= 2
         play("laser")
 
     def update(self, dt: float) -> None:
@@ -240,9 +261,6 @@ class Player(CircleShape):
         self.beam_fired = False
         if self.beam_timer > 0:
             self.beam_timer = max(0.0, self.beam_timer - dt)
-        elif self.beam_energy < 1.0:
-            # The meter waits until the beam is gone, then refills.
-            self.beam_energy = min(1.0, self.beam_energy + dt / constants.BEAM_RECHARGE_SECONDS)
 
         if self.invincible:
             self.invincible_timer -= dt

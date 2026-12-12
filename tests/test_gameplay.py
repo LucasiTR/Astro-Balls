@@ -380,7 +380,6 @@ class BeamTests(unittest.TestCase):
 
         player = Player(200, 200)
         player.score = 1999
-        player.beam_energy = 1.0
         self.assertFalse(player.beam_is_ready())
         player.score = 2000
         self.assertTrue(player.beam_is_ready())
@@ -393,8 +392,71 @@ class BeamTests(unittest.TestCase):
         player.touch["shoot_taps"] = 1
         player.update(1 / 60)
         self.assertTrue(player.beam_fired)
+        self.assertGreater(player.beam_timer, 4.5)
+        self.assertEqual(player.beam_mark, 4000)
         self.assertFalse(player.beam_is_ready())
-        self.assertLess(player.beam_energy, 1.0)
+
+    def test_beam_marks_double_and_do_not_bank(self):
+        player = Player(100, 100)
+        self.assertEqual(player.beam_mark, 2000)
+        marks = []
+        for score in (2000, 4000, 8000, 16000):
+            player.score = score
+            player.beam_timer = 0
+            self.assertTrue(player.beam_is_ready())
+            player.touch["shoot_taps"] = 1
+            player.update(1 / 60)
+            player.touch["shoot_taps"] = 0
+            marks.append(player.beam_mark)
+            self.assertFalse(player.beam_is_ready())
+        self.assertEqual(marks, [4000, 8000, 16000, 32000])
+        # Points saved up before the shot skip ahead instead of stacking charges.
+        loaded = Player(100, 100)
+        loaded.score = 9000
+        self.assertTrue(loaded.beam_is_ready())
+        loaded.touch["shoot_taps"] = 1
+        loaded.update(1 / 60)
+        self.assertEqual(loaded.beam_mark, 16000)
+        loaded.beam_timer = 0
+        loaded.score = 12000
+        self.assertFalse(loaded.beam_is_ready())
+        loaded.score = 16000
+        self.assertTrue(loaded.beam_is_ready())
+        # A new ship starts over. Respawn keeps the mark from this run.
+        self.assertEqual(Player(0, 0).beam_mark, 2000)
+        loaded.respawn(50, 50)
+        self.assertEqual(loaded.beam_mark, 16000)
+
+    def test_beam_hits_every_frame_and_deletes_the_rock(self):
+        from main import apply_beam
+
+        player = Player(400, 300)
+        player.score = 2000
+        player.touch["shoot_taps"] = 1
+        player.update(1 / 60)
+        player.touch["shoot_taps"] = 0
+        # Beside the nose. Rotation 0 points down, so this rock is not in the beam yet.
+        rock = Asteroid(560, 300, ASTEROID_MIN_RADIUS * 3)
+        self.assertEqual(len(self.group), 1)
+        explosions = []
+        score = apply_beam(player, self.group, explosions, player.score)
+        self.assertTrue(rock.alive())
+        self.assertEqual(score, player.score)
+        # Turn the ship onto the rock while the beam is still up.
+        player.rotation = -90
+        score = apply_beam(player, self.group, explosions, score)
+        self.assertFalse(rock.alive())
+        self.assertEqual(len(self.group), 0)
+        self.assertEqual(score, player.score + rock.score(ASTEROID_MIN_RADIUS))
+        self.assertEqual(len(explosions), 1)
+        # A second press during the beam does not restart it or move the mark.
+        mark = player.beam_mark
+        timer = player.beam_timer
+        player.touch["shoot_taps"] = 1
+        player.update(0.2)
+        self.assertEqual(player.beam_mark, mark)
+        self.assertLess(player.beam_timer, timer)
+        self.assertGreater(player.beam_timer, 4.0)
 
 
 class BackgroundUnlockTests(unittest.TestCase):
@@ -628,7 +690,7 @@ class FairPlayTests(unittest.TestCase):
         self.assertGreater(light.velocity.y, full.velocity.y)
 
     def test_shield_lasts_the_full_time_while_firing(self):
-        from constants import BEAM_RECHARGE_SECONDS, BEAM_VISIBLE_SECONDS, RESPAWN_SHIELD_SECONDS
+        from constants import BEAM_VISIBLE_SECONDS, RESPAWN_SHIELD_SECONDS
 
         player = Player(200, 200)
         player.respawn(200, 200)
@@ -637,18 +699,13 @@ class FairPlayTests(unittest.TestCase):
         player.touch["thrust"] = True
         player.touch["shoot_taps"] = 1
         player.score = 2500
-        player.beam_energy = 1.0
         player.update(1.0)
         self.assertTrue(player.invincible)
         self.assertAlmostEqual(player.invincible_timer, RESPAWN_SHIELD_SECONDS - 1.0, delta=0.02)
         self.assertGreaterEqual(BEAM_VISIBLE_SECONDS, 5.0)
         self.assertGreater(player.beam_timer, 3.5)
-        self.assertEqual(player.beam_energy, 0.0)
-        player.beam_timer = 0
-        player.touch["shoot"] = False
-        player.touch["shoot_taps"] = 0
-        player.update(0.45)
-        self.assertAlmostEqual(player.beam_energy, 0.45 / BEAM_RECHARGE_SECONDS, delta=0.02)
+        self.assertEqual(player.beam_mark, 4000)
+        self.assertFalse(player.beam_is_ready())
 
     def test_rocks_leave_the_screen_and_respawn_stays_clear(self):
         from asteroidfield import nudge_spawn_rocks, spawn_blocked, spawn_threatens_ship
