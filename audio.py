@@ -6,6 +6,9 @@ import pygame
 
 _ROOT = os.path.dirname(os.path.abspath(__file__))
 _sounds: dict[str, pygame.mixer.Sound] = {}
+# Held off the general pool so a laser or explosion cannot cut the beam short.
+_beam_channel = None
+BEAM_FADE_MS = 100
 
 # Options blips. Short, quiet, and a little square so they read as arcade UI.
 # Peak is a fraction of full scale, so even at SFX 100% they stay soft.
@@ -31,13 +34,26 @@ def init() -> None:
         ("laser", "Laser.wav"),
         ("explosion", "Ship.wav"),
         ("asteroid", "Asteroid.wav"),
+        ("beam", "Beam.wav"),
     ):
         path = asset_path("assets", "sounds", filename)
         try:
             _sounds[name] = pygame.mixer.Sound(path)
         except (pygame.error, FileNotFoundError, OSError):
             continue
+    _reserve_beam_channel()
     _load_ui_blips()
+
+
+def _reserve_beam_channel():
+    """Keep channel 0 for the beam. Sound.play() will use the other channels."""
+    global _beam_channel
+    _beam_channel = None
+    try:
+        pygame.mixer.set_reserved(1)
+        _beam_channel = pygame.mixer.Channel(0)
+    except (pygame.error, IndexError):
+        _beam_channel = None
 
 
 def synthesize_blip(freq, seconds, square_mix, peak, overtone=0.0, sample_rate=44100):
@@ -81,7 +97,35 @@ def _load_ui_blips():
 def play(name: str) -> None:
     sound = _sounds.get(name)
     if sound is not None:
-        sound.play()
+        try:
+            sound.play()
+        except pygame.error:
+            return
+
+
+def start_beam() -> None:
+    """Play the 5 second beam once. A second call while it is sounding does nothing."""
+    sound = _sounds.get("beam")
+    channel = _beam_channel
+    if sound is None or channel is None:
+        return
+    try:
+        if channel.get_busy():
+            return
+        channel.play(sound, loops=0)
+    except pygame.error:
+        return
+
+
+def stop_beam(fade_ms: int = BEAM_FADE_MS) -> None:
+    """Fade the beam out. Safe when it is already silent or the mixer is missing."""
+    channel = _beam_channel
+    if channel is None:
+        return
+    try:
+        channel.fadeout(fade_ms)
+    except pygame.error:
+        return
 
 
 def set_output(volume: float, muted: bool) -> None:

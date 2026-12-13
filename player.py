@@ -4,7 +4,7 @@ import random
 import pygame
 import constants
 from analog_stick import shortest_turn, stick_in_rear_cone
-from audio import play
+from audio import play, start_beam, stop_beam
 from circleshape import CircleShape
 from shot import Shot
 
@@ -253,6 +253,7 @@ class Player(CircleShape):
         while self.beam_mark <= self.score:
             self.beam_mark *= 2
         play("laser")
+        start_beam()
 
     def update(self, dt: float) -> None:
         keys = pygame.key.get_pressed()
@@ -261,6 +262,8 @@ class Player(CircleShape):
         self.beam_fired = False
         if self.beam_timer > 0:
             self.beam_timer = max(0.0, self.beam_timer - dt)
+            if self.beam_timer <= 0:
+                stop_beam()
 
         if self.invincible:
             self.invincible_timer -= dt

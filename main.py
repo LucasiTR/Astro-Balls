@@ -7,6 +7,7 @@ from asteroidfield import AsteroidField, nudge_spawn_rocks, spawn_blocked
 from audio import init as init_audio
 from audio import play
 from audio import set_output
+from audio import stop_beam
 from backgrounds import BackgroundField
 from constants import (
     ASTEROID_MIN_RADIUS,
@@ -48,6 +49,7 @@ def is_android_device() -> bool:
 
 def begin_round(updatable, drawable, shots, asteroids, difficulty="medium"):
     """Build a fresh board. Containers have to be real groups before the sprites are created."""
+    stop_beam()
     updatable.empty()
     drawable.empty()
     shots.empty()
@@ -301,6 +303,8 @@ def main():
                 options.confirm_reset = False
                 options._layout()
                 set_output(menu.sfx_volume, menu.muted)
+            if state == PLAYING:
+                stop_beam()
             state = MENU
             touch.clear()
 
@@ -383,11 +387,13 @@ def main():
                         lives -= 1
                         log_event("player_hit", lives=lives, score=score)
                         player.kill()
+                        stop_beam()
                         player_alive = False
                         if lives <= 0:
                             log_event("game_over", score=score)
                             qualifies = menu.leaderboard.is_high_score(score)
                             game_over.begin(score, qualifies)
+                            stop_beam()
                             state = GAME_OVER
                         else:
                             respawn_timer = PLAYER_RESPAWN_SECONDS
@@ -485,6 +491,7 @@ def main():
                     player = None
                     player_alive = False
                     touch.clear()
+                    stop_beam()
                     state = MENU
             if state == GAME_OVER:
                 game_over.draw(game_surface)

@@ -458,6 +458,42 @@ class BeamTests(unittest.TestCase):
         self.assertLess(player.beam_timer, timer)
         self.assertGreater(player.beam_timer, 4.0)
 
+    def test_beam_sound_starts_once_and_stops_when_the_timer_ends(self):
+        import player as player_mod
+
+        started = []
+        stopped = []
+        original_start = player_mod.start_beam
+        original_stop = player_mod.stop_beam
+
+        def remember_start():
+            started.append(1)
+
+        def remember_stop(fade_ms=100):
+            stopped.append(fade_ms)
+
+        player_mod.start_beam = remember_start
+        player_mod.stop_beam = remember_stop
+        try:
+            player = Player(200, 200)
+            player.score = 2000
+            for _press in range(3):
+                player.touch["shoot_taps"] = 1
+                player.update(1 / 60)
+            self.assertEqual(started, [1])
+            self.assertEqual(stopped, [])
+            guard = 0
+            while player.beam_timer > 0 and guard < 30:
+                player.touch["shoot_taps"] = 0
+                player.update(0.5)
+                guard += 1
+            self.assertEqual(player.beam_timer, 0)
+            self.assertEqual(stopped, [100])
+            self.assertEqual(started, [1])
+        finally:
+            player_mod.start_beam = original_start
+            player_mod.stop_beam = original_stop
+
 
 class BackgroundUnlockTests(unittest.TestCase):
     def test_milestones_unlock_backgrounds(self):
