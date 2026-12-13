@@ -16,3 +16,4 @@ leaderboard.json
 bin/
 astro-balls-*.png
 *:Zone.Identifier
+game_state.jsonl
