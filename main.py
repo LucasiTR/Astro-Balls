@@ -7,6 +7,7 @@ from asteroidfield import AsteroidField, nudge_spawn_rocks, spawn_blocked
 from audio import init as init_audio
 from audio import play
 from audio import set_output
+from audio import stop_beam
 from backgrounds import BackgroundField
 from constants import (
     ASTEROID_MIN_RADIUS,
@@ -48,6 +49,7 @@ def is_android_device() -> bool:
 
 def begin_round(updatable, drawable, shots, asteroids, difficulty="medium"):
     """Build a fresh board. Containers have to be real groups before the sprites are created."""
+    stop_beam()
     updatable.empty()
     drawable.empty()
     shots.empty()
@@ -164,18 +166,16 @@ def _draw_hud(surface, font, score, lives, player, difficulty):
         return
     if player.beam_timer > 0:
         label, color = "BEAM ON", COLOR_BEAM_READY
-    elif player.beam_is_ready():
+    elif player.beam_is_ready(score):
         label, color = "BEAM READY", COLOR_BEAM_READY
-    elif score < 2000:
-        label, color = "BEAM 2000", COLOR_BEAM_WAIT
     else:
-        label, color = f"BEAM {int(player.beam_energy * 100)}%", COLOR_BEAM_WAIT
+        label, color = f"BEAM {player.beam_mark}", COLOR_BEAM_WAIT
     beam_text = font.render(label, True, color)
     surface.blit(beam_text, beam_text.get_rect(topright=(SCREEN_WIDTH - 16, 12)))
     bar = pygame.Rect(SCREEN_WIDTH - 116, 48, 100, 8)
     pygame.draw.rect(surface, COLOR_BEAM_WAIT, bar, 1)
     fill = bar.inflate(0, 0)
-    fill.width = int(100 * player.beam_energy)
+    fill.width = int(100 * player.beam_progress(score))
     if fill.width > 0:
         pygame.draw.rect(surface, COLOR_BEAM_READY, fill)
 
@@ -191,6 +191,26 @@ def _award_split(asteroid, score):
     play("asteroid")
     log_event("asteroid_shot")
     return score + asteroid.score(ASTEROID_MIN_RADIUS)
+
+
+def apply_beam(player, asteroids, explosions, score):
+    """Erase every rock the live beam touches. Called each frame the beam is on.
+
+    Rocks are removed whole. They do not split into smaller ones.
+    """
+    if player is None or player.beam_timer <= 0:
+        return score
+    for asteroid in list(asteroids):
+        if not asteroid.alive():
+            continue
+        if not player.beam_hits(asteroid):
+            continue
+        score += asteroid.score(ASTEROID_MIN_RADIUS)
+        play("asteroid")
+        log_event("asteroid_beam")
+        _spawn_explosion(explosions, asteroid.position)
+        asteroid.kill()
+    return score
 
 
 def main():
@@ -283,6 +303,8 @@ def main():
                 options.confirm_reset = False
                 options._layout()
                 set_output(menu.sfx_volume, menu.muted)
+            if state == PLAYING:
+                stop_beam()
             state = MENU
             touch.clear()
 
@@ -339,6 +361,8 @@ def main():
             signals = touch.process_events(events, screen.get_size(), dest, dt)
             if player_alive and player is not None:
                 player.touch = signals
+                player.fire_mode = menu.fire_mode
+                player.stick_mode = menu.stick_mode
                 player.score = score
             if not paused:
                 field = _field(updatable)
@@ -363,11 +387,13 @@ def main():
                         lives -= 1
                         log_event("player_hit", lives=lives, score=score)
                         player.kill()
+                        stop_beam()
                         player_alive = False
                         if lives <= 0:
                             log_event("game_over", score=score)
                             qualifies = menu.leaderboard.is_high_score(score)
                             game_over.begin(score, qualifies)
+                            stop_beam()
                             state = GAME_OVER
                         else:
                             respawn_timer = PLAYER_RESPAWN_SECONDS
@@ -383,20 +409,9 @@ def main():
                             shot.kill()
                             asteroid.split()
                             break
-                if (
-                    state == PLAYING
-                    and player is not None
-                    and player.beam_fired
-                ):
-                    for asteroid in list(asteroids):
-                        if not asteroid.alive():
-                            continue
-                        if player.beam_hits(asteroid):
-                            score = _award_split(asteroid, score)
-                            log_event("asteroid_beam")
-                            _spawn_explosion(explosions, asteroid.position)
-                            asteroid.split()
-                    player.beam_fired = False
+                if state == PLAYING and player is not None and player.beam_timer > 0:
+                    score = apply_beam(player, asteroids, explosions, score)
+                    player.score = score
                 if state == PLAYING and not player_alive and lives > 0 and player is not None:
                     center = pygame.Vector2(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2)
                     if respawn_timer > 0:
@@ -476,6 +491,7 @@ def main():
                     player = None
                     player_alive = False
                     touch.clear()
+                    stop_beam()
                     state = MENU
             if state == GAME_OVER:
                 game_over.draw(game_surface)
