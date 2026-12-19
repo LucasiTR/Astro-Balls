@@ -33,7 +33,7 @@ from main_menu import MainMenu, load_font, main_menu_rects
 from options_menu import OptionsMenu
 from player import Player
 from shot import Shot
-from viewport import fit_rect, present
+from viewport import ScreenScaler, logical_to_screen, open_window
 
 MENU = "MENU"
 OPTIONS = "OPTIONS"
@@ -65,39 +65,38 @@ def begin_round(updatable, drawable, shots, asteroids, difficulty="medium"):
 
 
 def make_window():
-    pygame.display.set_caption("Astro-Balls")
-    if is_android_device():
-        info = pygame.display.Info()
-        size = (info.current_w, info.current_h)
-        if size[0] <= 1 or size[1] <= 1:
-            size = (SCREEN_WIDTH, SCREEN_HEIGHT)
-        return pygame.display.set_mode(size, pygame.FULLSCREEN)
-    return pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.RESIZABLE)
+    return open_window(android=is_android_device())
 
 
-def _post_demo_events(frame, state):
+def _post_demo_events(frame, state, scaler):
     """Drive a headless run. Off unless ASTRO_DEMO=1, so a normal launch is unchanged.
 
     Posted key events show up in the queue but do not flip pygame.key.get_pressed()
     on this pygame build, so the demo uses the same mouse and finger events the
     on-screen controls already understand. A real keyboard still uses get_pressed.
+    Pointer posts are converted into window pixels so a scaled window still hits.
     """
     if os.environ.get("ASTRO_DEMO") != "1":
         return
     if state == MENU and frame == 8:
-        play_button = main_menu_rects()["play"].center
-        pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=play_button, button=1))
+        play_button = logical_to_screen(main_menu_rects()["play"].center, scaler.dest)
+        pygame.event.post(
+            pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(int(play_button[0]), int(play_button[1])), button=1)
+        )
     if state == PLAYING and frame == 12:
         # Near the rim of the large stick: up and to the right, so thrust is strong.
-        stick = (230, SCREEN_HEIGHT - 250)
-        pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=stick, button=1))
-        fire = (SCREEN_WIDTH - 250, SCREEN_HEIGHT - 120)
+        stick = logical_to_screen((230, SCREEN_HEIGHT - 250), scaler.dest)
+        pygame.event.post(
+            pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(int(stick[0]), int(stick[1])), button=1)
+        )
+        fire = logical_to_screen((SCREEN_WIDTH - 250, SCREEN_HEIGHT - 120), scaler.dest)
+        window_w, window_h = scaler.window_size
         pygame.event.post(
             pygame.event.Event(
                 pygame.FINGERDOWN,
                 finger_id=1,
-                x=fire[0] / SCREEN_WIDTH,
-                y=fire[1] / SCREEN_HEIGHT,
+                x=fire[0] / window_w,
+                y=fire[1] / window_h,
                 dx=0,
                 dy=0,
             )
@@ -228,6 +227,7 @@ def main():
     init_audio()
 
     screen = make_window()
+    scaler = ScreenScaler(screen.get_size())
     game_surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
     clock = pygame.time.Clock()
     menu = MainMenu()
@@ -254,6 +254,7 @@ def main():
     player_alive = False
     paused = False
     fullscreen = is_android_device()
+    windowed_size = scaler.window_size
     dt = 0.0
     frame = 0
     max_frames = int(os.environ.get("ASTRO_MAX_FRAMES", "0") or "0")
@@ -271,7 +272,8 @@ def main():
         log_state()
         frame += 1
         stats["frames"] = frame
-        _post_demo_events(frame, state)
+        scaler.sync_from_window(screen)
+        _post_demo_events(frame, state, scaler)
         events = pygame.event.get()
 
         quit_game = False
@@ -279,14 +281,22 @@ def main():
         for event in events:
             if event.type == pygame.QUIT:
                 quit_game = True
-            elif event.type == pygame.VIDEORESIZE and not is_android_device() and not fullscreen:
-                screen = pygame.display.set_mode((max(event.w, 320), max(event.h, 240)), pygame.RESIZABLE)
+            elif not is_android_device() and not fullscreen and scaler.note_resize(event):
+                # pygame 2 already resized the surface. Recreate it only when the
+                # live size lagged behind the event, which still happens on some
+                # Windows and WSL builds.
+                if screen.get_size() != scaler.window_size:
+                    screen = open_window(windowed_size=scaler.window_size)
+                scaler.sync_from_window(screen)
+                windowed_size = scaler.window_size
             elif event.type == pygame.KEYDOWN and event.key == pygame.K_F11 and not is_android_device():
                 fullscreen = not fullscreen
                 if fullscreen:
-                    screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+                    windowed_size = screen.get_size()
+                    screen = open_window(fullscreen=True)
                 else:
-                    screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.RESIZABLE)
+                    screen = open_window(windowed_size=windowed_size)
+                scaler.sync_from_window(screen)
             elif _background_event(event):
                 paused = True
             elif _foreground_event(event):
@@ -308,7 +318,9 @@ def main():
             state = MENU
             touch.clear()
 
-        dest = fit_rect(screen.get_size())
+        scaler.sync_from_window(screen)
+        dest = scaler.dest
+        window_size = scaler.window_size
         try:
             backgrounds.draw(game_surface, menu.background_id, menu.twinkle, dt)
         except pygame.error:
@@ -319,7 +331,7 @@ def main():
 
         if state == MENU:
             if not escaped:
-                choice = menu.process_events(events, screen.get_size(), dest)
+                choice = menu.process_events(events, window_size, dest)
                 if choice == PLAYING:
                     player = begin_round(updatable, drawable, shots, asteroids, menu.difficulty)
                     score = 0
@@ -338,7 +350,7 @@ def main():
 
         elif state == OPTIONS:
             if not escaped:
-                choice = options.handle(events, screen.get_size(), dest, escaped=False)
+                choice = options.handle(events, window_size, dest, escaped=False)
                 if choice == MENU:
                     set_output(menu.sfx_volume, menu.muted)
                     state = MENU
@@ -358,7 +370,7 @@ def main():
         elif state == PLAYING:
             touch.set_style(menu.control_style)
             touch.set_joy_size(menu.joy_size)
-            signals = touch.process_events(events, screen.get_size(), dest, dt)
+            signals = touch.process_events(events, window_size, dest, dt)
             if player_alive and player is not None:
                 player.touch = signals
                 player.fire_mode = menu.fire_mode
@@ -466,7 +478,7 @@ def main():
         elif state == GAME_OVER:
             # Touch, Enter, Escape, and the Android back key can all leave.
             # Nothing here waits on a keyboard that a phone does not have.
-            action = game_over.handle(events, screen.get_size(), dest, escaped=escaped)
+            action = game_over.handle(events, window_size, dest, escaped=escaped)
             if action in ("menu", "again"):
                 if game_over.qualifies and not game_over.saved:
                     menu.leaderboard.add_score(
@@ -496,7 +508,7 @@ def main():
             if state == GAME_OVER:
                 game_over.draw(game_surface)
 
-        present(screen, game_surface, dest)
+        scaler.present(screen, game_surface)
         if frame == 3:
             _save_surface(screen, "ASTRO_MENU_SHOT")
         # Keep a mid-run frame so a later game-over screen does not replace the action shot.
