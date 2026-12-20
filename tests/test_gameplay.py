@@ -1512,6 +1512,198 @@ class PauseMenuTests(unittest.TestCase):
         if os.path.exists(pause_shot):
             os.remove(pause_shot)
 
+    def test_pause_cues_are_distinct_and_follow_volume(self):
+        import array
+        from audio import (
+            PAUSE_CLOSE,
+            PAUSE_MOVE,
+            PAUSE_OPEN,
+            PAUSE_SELECT,
+            _sounds,
+            init,
+            play,
+            set_output,
+            synthesize_blip,
+            synthesize_steps,
+        )
+
+        init()
+        for name in ("pause_open", "pause_close", "pause_move", "pause_select"):
+            self.assertIn(name, _sounds)
+        open_raw, open_len = synthesize_steps(
+            PAUSE_OPEN["freqs"], PAUSE_OPEN["seconds"], PAUSE_OPEN["square"], PAUSE_OPEN["peak"]
+        )
+        close_raw, close_len = synthesize_steps(
+            PAUSE_CLOSE["freqs"], PAUSE_CLOSE["seconds"], PAUSE_CLOSE["square"], PAUSE_CLOSE["peak"]
+        )
+        move_raw, move_len = synthesize_blip(
+            PAUSE_MOVE["freq"], PAUSE_MOVE["seconds"], PAUSE_MOVE["square"], PAUSE_MOVE["peak"]
+        )
+        select_raw, select_len = synthesize_blip(
+            PAUSE_SELECT["freq"],
+            PAUSE_SELECT["seconds"],
+            PAUSE_SELECT["square"],
+            PAUSE_SELECT["peak"],
+            PAUSE_SELECT["overtone"],
+        )
+        self.assertNotEqual(open_raw, close_raw)
+        self.assertNotEqual(move_raw, select_raw)
+        self.assertLess(move_len, select_len)
+        self.assertGreater(open_len, 0.05)
+        self.assertGreater(close_len, 0.05)
+        for raw, peak in (
+            (open_raw, PAUSE_OPEN["peak"]),
+            (close_raw, PAUSE_CLOSE["peak"]),
+            (move_raw, PAUSE_MOVE["peak"]),
+            (select_raw, PAUSE_SELECT["peak"]),
+        ):
+            samples = array.array("h")
+            samples.frombytes(raw)
+            measured = max(abs(sample) for sample in samples) / 32767
+            self.assertLess(measured, peak + 0.02)
+            self.assertGreater(measured, 0.03)
+        set_output(0.4, False)
+        self.assertAlmostEqual(_sounds["pause_open"].get_volume(), 0.4, delta=0.02)
+        self.assertAlmostEqual(_sounds["pause_move"].get_volume(), 0.4, delta=0.02)
+        set_output(1.0, True)
+        self.assertEqual(_sounds["pause_select"].get_volume(), 0.0)
+        self.assertEqual(_sounds["pause_close"].get_volume(), 0.0)
+        set_output(1.0, False)
+        # Missing cues stay silent instead of raising, same as a headless mixer miss.
+        missing = dict(_sounds)
+        _sounds.clear()
+        try:
+            play("pause_open")
+            play("pause_move")
+        finally:
+            _sounds.update(missing)
+
+    def test_pause_menu_cues_for_move_hover_and_confirm(self):
+        import pause_menu
+        from pause_menu import OPTIONS, RESTART, RESUME
+
+        heard = []
+        original = pause_menu.play
+        pause_menu.play = lambda name: heard.append(name)
+        window, dest = self.window, self.dest
+        try:
+            self.menu.reset()
+            self.menu.handle(
+                [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_DOWN, mod=0, unicode="", scancode=0)],
+                window,
+                dest,
+            )
+            self.assertEqual(self.menu.selected, 1)
+            self.menu.handle(
+                [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_DOWN, mod=0, unicode="", scancode=0, repeat=True)],
+                window,
+                dest,
+            )
+            self.assertEqual(heard, ["pause_move"])
+
+            self.menu.reset()
+            heard.clear()
+            hover_restart = pygame.event.Event(
+                pygame.MOUSEMOTION,
+                pos=self.menu.rects[RESTART].center,
+                rel=(0, 0),
+                buttons=(0, 0, 0),
+            )
+            hover_restart_again = pygame.event.Event(
+                pygame.MOUSEMOTION,
+                pos=self.menu.rects[RESTART].center,
+                rel=(1, 0),
+                buttons=(0, 0, 0),
+            )
+            hover_options = pygame.event.Event(
+                pygame.MOUSEMOTION,
+                pos=self.menu.rects[OPTIONS].center,
+                rel=(0, 8),
+                buttons=(0, 0, 0),
+            )
+            self.menu.handle([hover_restart, hover_restart_again, hover_options], window, dest)
+            self.assertEqual(heard, ["pause_move", "pause_move"])
+            self.assertEqual(self.menu.ACTIONS[self.menu.selected], OPTIONS)
+
+            heard.clear()
+            chosen = self.menu.handle(
+                [pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=self.menu.rects[RESUME].center, button=1)],
+                window,
+                dest,
+            )
+            self.assertEqual(chosen, RESUME)
+            self.assertEqual(heard, ["pause_select"])
+
+            heard.clear()
+            enter = self.menu.handle(
+                [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode="", scancode=0)],
+                window,
+                dest,
+            )
+            self.assertEqual(enter, RESUME)
+            self.assertEqual(heard, ["pause_select"])
+
+            heard.clear()
+            escaped = self.menu.handle(
+                [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0, unicode="", scancode=0)],
+                window,
+                dest,
+            )
+            self.assertEqual(escaped, RESUME)
+            self.assertEqual(heard, [])
+        finally:
+            pause_menu.play = original
+
+    def test_pause_and_resume_play_state_cues(self):
+        import main as main_mod
+
+        heard = []
+        original = main_mod.play
+
+        def remember(name):
+            heard.append(name)
+            return original(name)
+
+        main_mod.play = remember
+        os.environ["ASTRO_DEMO"] = "1"
+        os.environ["ASTRO_FAST"] = "1"
+        os.environ["ASTRO_MAX_FRAMES"] = "40"
+        os.environ["ASTRO_PAUSE_FRAME"] = "16"
+        os.environ["ASTRO_RESUME_FRAME"] = "28"
+        log_path = os.path.join(ROOT, "game_state.jsonl")
+        original_log = None
+        if os.path.exists(log_path):
+            with open(log_path, "rb") as handle:
+                original_log = handle.read()
+        import logger
+
+        logger._frame_count = 0
+        logger._state_log_initialized = False
+        logger._event_log_initialized = False
+        try:
+            main_mod.main()
+        finally:
+            main_mod.play = original
+            if original_log is None:
+                if os.path.exists(log_path):
+                    os.remove(log_path)
+            else:
+                with open(log_path, "wb") as handle:
+                    handle.write(original_log)
+            for name in (
+                "ASTRO_DEMO",
+                "ASTRO_FAST",
+                "ASTRO_MAX_FRAMES",
+                "ASTRO_PAUSE_FRAME",
+                "ASTRO_RESUME_FRAME",
+            ):
+                os.environ.pop(name, None)
+        self.assertIn("pause_open", heard)
+        self.assertIn("pause_close", heard)
+        self.assertEqual(heard.count("pause_open"), 1)
+        self.assertEqual(heard.count("pause_close"), 1)
+        self.assertLess(heard.index("pause_open"), heard.index("pause_close"))
+
 
 if __name__ == "__main__":
     unittest.main()

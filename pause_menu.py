@@ -6,6 +6,7 @@ until Resume, Restart, Options, or Main Menu.
 """
 
 import pygame
+from audio import play
 from constants import COLOR_BG, COLOR_HUD, COLOR_SHIP, COLOR_TEXT_DIM, SCREEN_HEIGHT, SCREEN_WIDTH
 from main_menu import load_font
 from viewport import event_logical_pos
@@ -112,24 +113,56 @@ class PauseMenu:
         self.font_hud = load_font(18, bold=True)
         self.rects = pause_menu_rects()
         self.selected = 0
+        # Last button the pointer sat on. Used so hover ticks once per change.
+        self._hover = None
 
     def reset(self):
         """Open with Resume highlighted, so Enter continues the round."""
         self.selected = 0
         self.rects = pause_menu_rects()
+        self._hover = None
+
+    def _select(self, index):
+        """Move the highlight. Play the tick only when the choice actually changes."""
+        if index == self.selected:
+            return
+        self.selected = index
+        play("pause_move")
+
+    def _hover_at(self, pos):
+        """Highlight the button under the pointer. Same button twice stays silent."""
+        if pos is None:
+            self._hover = None
+            return
+        point = (int(pos[0]), int(pos[1]))
+        for index, action in enumerate(self.ACTIONS):
+            if self.rects[action].collidepoint(point):
+                if self._hover != index:
+                    self._hover = index
+                    self._select(index)
+                return
+        self._hover = None
+
+    def _confirm(self, action):
+        play("pause_select")
+        return action
 
     def handle(self, events, window_size, dest):
         """Return resume, restart, options, menu, or None."""
         for event in events:
             if is_pause_key(event):
+                # Esc / P is a state switch back to play, not a button click.
                 return RESUME
             if event.type == pygame.KEYDOWN and not getattr(event, "repeat", False):
                 if event.key in (pygame.K_UP, pygame.K_w):
-                    self.selected = (self.selected - 1) % len(self.ACTIONS)
+                    self._select((self.selected - 1) % len(self.ACTIONS))
                 elif event.key in (pygame.K_DOWN, pygame.K_s):
-                    self.selected = (self.selected + 1) % len(self.ACTIONS)
+                    self._select((self.selected + 1) % len(self.ACTIONS))
                 elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
-                    return self.ACTIONS[self.selected]
+                    return self._confirm(self.ACTIONS[self.selected])
+            if event.type in (pygame.MOUSEMOTION, pygame.FINGERMOTION):
+                self._hover_at(event_logical_pos(event, window_size, dest))
+                continue
             if event.type == pygame.MOUSEBUTTONDOWN and getattr(event, "button", 1) != 1:
                 continue
             if event.type not in (pygame.MOUSEBUTTONDOWN, pygame.FINGERDOWN):
@@ -141,7 +174,8 @@ class PauseMenu:
             for index, action in enumerate(self.ACTIONS):
                 if self.rects[action].collidepoint(point):
                     self.selected = index
-                    return action
+                    self._hover = index
+                    return self._confirm(action)
         return None
 
     def draw(self, surface):

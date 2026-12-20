@@ -348,6 +348,7 @@ def main():
                     pause_menu.reset()
                     skip_pause_handle = True
                     hold_round_audio()
+                    play("pause_open")
             elif _foreground_event(event):
                 # Stay paused so the round does not jump the moment the phone wakes.
                 pass
@@ -367,6 +368,7 @@ def main():
                 pause_menu.reset()
                 touch.clear()
                 hold_round_audio()
+                play("pause_open")
                 pause_key = False
                 skip_pause_handle = True
 
@@ -461,6 +463,7 @@ def main():
                     frozen_frame = None
                     touch.clear()
                     release_round_audio(player)
+                    play("pause_close")
                 elif action == "restart":
                     player = begin_round(updatable, drawable, shots, asteroids, menu.difficulty)
                     score = 0

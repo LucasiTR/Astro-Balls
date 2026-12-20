@@ -17,6 +17,13 @@ BEAM_FADE_MS = 100
 UI_TAP = {"freq": 840.0, "seconds": 0.042, "square": 0.22, "peak": 0.13, "overtone": 0.0}
 UI_CONFIRM = {"freq": 1240.0, "seconds": 0.056, "square": 0.10, "peak": 0.15, "overtone": 0.28}
 
+# Pause-menu cues. Original synthesized ticks, not sampled from another game.
+# Open falls in pitch, close rises, move is a short tick, select is a firmer click.
+PAUSE_OPEN = {"freqs": (880.0, 520.0), "seconds": 0.072, "square": 0.18, "peak": 0.14}
+PAUSE_CLOSE = {"freqs": (520.0, 980.0), "seconds": 0.072, "square": 0.16, "peak": 0.14}
+PAUSE_MOVE = {"freq": 1180.0, "seconds": 0.026, "square": 0.28, "peak": 0.11, "overtone": 0.0}
+PAUSE_SELECT = {"freq": 760.0, "seconds": 0.048, "square": 0.12, "peak": 0.15, "overtone": 0.35}
+
 
 def asset_path(*parts: str) -> str:
     """Path to a file shipped next to the game, independent of the working directory."""
@@ -82,18 +89,45 @@ def synthesize_blip(freq, seconds, square_mix, peak, overtone=0.0, sample_rate=4
     return samples.tobytes(), frames / sample_rate
 
 
+def synthesize_steps(freqs, seconds, square_mix, peak, sample_rate=44100):
+    """Two or more short blips in a row. Used for the pause open and close cues.
+
+    Each step gets an equal slice of `seconds`. The pitch change is what makes
+    open and close easy to tell apart.
+    """
+    if not freqs:
+        return synthesize_blip(440.0, seconds, square_mix, peak, 0.0, sample_rate)
+    slice_seconds = max(0.012, float(seconds) / len(freqs))
+    chunks = []
+    total = 0.0
+    for freq in freqs:
+        raw, length = synthesize_blip(freq, slice_seconds, square_mix, peak, 0.0, sample_rate)
+        chunks.append(raw)
+        total += length
+    return b"".join(chunks), total
+
+
+def _store_sound(name, raw) -> None:
+    try:
+        _sounds[name] = pygame.mixer.Sound(buffer=raw)
+    except (pygame.error, TypeError, ValueError):
+        return
+
+
 def _load_ui_blips():
     rate, fmt, channels = pygame.mixer.get_init()
     if fmt != -16 or channels != 2 or rate <= 0:
         return
-    for name, spec in (("ui_tap", UI_TAP), ("ui_confirm", UI_CONFIRM)):
+    for name, spec in (("ui_tap", UI_TAP), ("ui_confirm", UI_CONFIRM), ("pause_move", PAUSE_MOVE), ("pause_select", PAUSE_SELECT)):
         raw, _length = synthesize_blip(
             spec["freq"], spec["seconds"], spec["square"], spec["peak"], spec["overtone"], rate
         )
-        try:
-            _sounds[name] = pygame.mixer.Sound(buffer=raw)
-        except (pygame.error, TypeError, ValueError):
-            continue
+        _store_sound(name, raw)
+    for name, spec in (("pause_open", PAUSE_OPEN), ("pause_close", PAUSE_CLOSE)):
+        raw, _length = synthesize_steps(
+            spec["freqs"], spec["seconds"], spec["square"], spec["peak"], rate
+        )
+        _store_sound(name, raw)
 
 
 def play(name: str) -> None:
