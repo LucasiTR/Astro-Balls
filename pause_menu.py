@@ -35,7 +35,7 @@ def pause_menu_rects():
     """Four stacked buttons. Same width as the main menu so the thumbs already know it."""
     width, height, gap = 520, 70, 16
     x = (SCREEN_WIDTH - width) // 2
-    top = 228
+    top = 208
     return {
         RESUME: pygame.Rect(x, top, width, height),
         RESTART: pygame.Rect(x, top + (height + gap), width, height),
@@ -186,9 +186,7 @@ class PauseMenu:
         surface.blit(veil, (0, 0))
 
         title = self.font_title.render("PAUSED", True, COLOR_HUD)
-        surface.blit(title, title.get_rect(center=(SCREEN_WIDTH // 2, 118)))
-        note = self.font_small.render("The round is frozen.", True, COLOR_TEXT_DIM)
-        surface.blit(note, note.get_rect(center=(SCREEN_WIDTH // 2, 176)))
+        surface.blit(title, title.get_rect(center=(SCREEN_WIDTH // 2, 140)))
 
         for index, action in enumerate(self.ACTIONS):
             draw_glow_button(
