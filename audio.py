@@ -8,6 +8,8 @@ _ROOT = os.path.dirname(os.path.abspath(__file__))
 _sounds: dict[str, pygame.mixer.Sound] = {}
 # Held off the general pool so a laser or explosion cannot cut the beam short.
 _beam_channel = None
+# True while pause has held the beam channel. Resume unpauses instead of restarting.
+_beam_paused = False
 BEAM_FADE_MS = 100
 
 # Options blips. Short, quiet, and a little square so they read as arcade UI.
@@ -117,14 +119,58 @@ def start_beam() -> None:
         return
 
 
-def stop_beam(fade_ms: int = BEAM_FADE_MS) -> None:
-    """Fade the beam out. Safe when it is already silent or the mixer is missing."""
+def pause_beam() -> None:
+    """Hold the 5-second beam tone while the round is paused.
+
+    UI blips still play, because only the beam channel is paused.
+    Safe when the beam is already silent or the mixer is missing.
+    """
+    global _beam_paused
     channel = _beam_channel
     if channel is None:
         return
     try:
+        if channel.get_busy() and not _beam_paused:
+            channel.pause()
+            _beam_paused = True
+    except pygame.error:
+        return
+
+
+def resume_beam() -> None:
+    """Continue the beam tone from where pause held it."""
+    global _beam_paused
+    channel = _beam_channel
+    if channel is None or not _beam_paused:
+        _beam_paused = False
+        return
+    try:
+        channel.unpause()
+    except pygame.error:
+        pass
+    _beam_paused = False
+
+
+def beam_is_paused() -> bool:
+    """Used by tests, and by stop_beam so a fade can still run after pause."""
+    return _beam_paused
+
+
+def stop_beam(fade_ms: int = BEAM_FADE_MS) -> None:
+    """Fade the beam out. Safe when it is already silent or the mixer is missing."""
+    global _beam_paused
+    channel = _beam_channel
+    if channel is None:
+        _beam_paused = False
+        return
+    try:
+        # A paused channel ignores fadeout until it is running again.
+        if _beam_paused:
+            channel.unpause()
+        _beam_paused = False
         channel.fadeout(fade_ms)
     except pygame.error:
+        _beam_paused = False
         return
 
 

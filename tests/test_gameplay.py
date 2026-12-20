@@ -1200,5 +1200,318 @@ class DemoRunTests(unittest.TestCase):
         self.assertGreater(os.path.getsize(os.path.join(ROOT, "astro-balls-menu.png")), 1000)
 
 
+class PauseMenuTests(unittest.TestCase):
+    def setUp(self):
+        from pause_menu import PauseMenu
+
+        self.menu = PauseMenu()
+        self.window = (SCREEN_WIDTH, SCREEN_HEIGHT)
+        self.dest = fit_rect(self.window)
+
+    def test_escape_and_p_are_pause_keys(self):
+        from pause_menu import is_pause_key
+
+        self.assertTrue(is_pause_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0, unicode="", scancode=0)))
+        self.assertTrue(is_pause_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_p, mod=0, unicode="p", scancode=0)))
+        self.assertFalse(is_pause_key(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE, mod=0, unicode=" ", scancode=0)))
+        self.assertFalse(
+            is_pause_key(
+                pygame.event.Event(pygame.KEYDOWN, key=pygame.K_p, mod=0, unicode="p", scancode=0, repeat=True)
+            )
+        )
+
+    def test_pause_button_stays_clear_of_flight_controls(self):
+        from pause_menu import pause_button_pressed, pause_button_rect
+
+        button = pause_button_rect()
+        touch = TouchController()
+        touch.set_joy_size("large")
+        self.assertGreaterEqual(button.width, 44)
+        self.assertGreaterEqual(button.height, 44)
+        self.assertFalse(button.collidepoint(touch.joy_center))
+        self.assertFalse(button.collidepoint(touch.fire_center))
+        self.assertFalse(button.collidepoint(touch.thrust_center))
+        for center in touch.dpad.values():
+            self.assertFalse(button.collidepoint(center))
+        # Beam meter sits above the chip, not under it.
+        beam_bar = pygame.Rect(SCREEN_WIDTH - 116, 48, 100, 8)
+        self.assertFalse(button.colliderect(beam_bar))
+        tap = pause_button_pressed(
+            [pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=button.center, button=1)],
+            self.window,
+            self.dest,
+        )
+        self.assertTrue(tap)
+        miss = pause_button_pressed(
+            [pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=touch.fire_center, button=1)],
+            self.window,
+            self.dest,
+        )
+        self.assertFalse(miss)
+
+    def test_pause_menu_resume_restart_options_and_main_menu(self):
+        from pause_menu import MAIN_MENU, OPTIONS, RESTART, RESUME
+
+        window, dest = self.window, self.dest
+        self.assertEqual(
+            self.menu.handle(
+                [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0, unicode="", scancode=0)],
+                window,
+                dest,
+            ),
+            RESUME,
+        )
+        self.assertEqual(
+            self.menu.handle(
+                [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_p, mod=0, unicode="p", scancode=0)],
+                window,
+                dest,
+            ),
+            RESUME,
+        )
+        self.menu.reset()
+        self.menu.handle(
+            [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_DOWN, mod=0, unicode="", scancode=0)],
+            window,
+            dest,
+        )
+        self.assertEqual(
+            self.menu.handle(
+                [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode="", scancode=0)],
+                window,
+                dest,
+            ),
+            RESTART,
+        )
+        for action in (RESUME, RESTART, OPTIONS, MAIN_MENU):
+            self.menu.reset()
+            chosen = self.menu.handle(
+                [pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=self.menu.rects[action].center, button=1)],
+                window,
+                dest,
+            )
+            self.assertEqual(chosen, action)
+        finger = self.menu.handle(
+            [
+                pygame.event.Event(
+                    pygame.FINGERDOWN,
+                    finger_id=1,
+                    x=self.menu.rects[OPTIONS].centerx / SCREEN_WIDTH,
+                    y=self.menu.rects[OPTIONS].centery / SCREEN_HEIGHT,
+                    dx=0,
+                    dy=0,
+                )
+            ],
+            window,
+            dest,
+        )
+        self.assertEqual(finger, OPTIONS)
+
+    def test_pause_menu_uses_letterboxed_coordinates(self):
+        from pause_menu import RESUME
+
+        window = (1000, 1000)
+        dest = fit_rect(window)
+        logical = self.menu.rects[RESUME].center
+        raw = (
+            dest.x + logical[0] / SCREEN_WIDTH * dest.w,
+            dest.y + logical[1] / SCREEN_HEIGHT * dest.h,
+        )
+        chosen = self.menu.handle(
+            [pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=raw, button=1)],
+            window,
+            dest,
+        )
+        self.assertEqual(chosen, RESUME)
+        self.assertIsNone(
+            self.menu.handle(
+                [pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(10, 10), button=1)],
+                window,
+                dest,
+            )
+        )
+
+    def test_options_opened_from_pause_returns_to_pause(self):
+        from options_menu import OptionsMenu
+
+        handle = tempfile.NamedTemporaryFile(suffix=".json", delete=False)
+        handle.close()
+        self.addCleanup(lambda: os.remove(handle.name) if os.path.exists(handle.name) else None)
+        from leaderboard import LeaderboardManager
+
+        options = OptionsMenu(MainMenu(LeaderboardManager(filename=handle.name)))
+        options.leave_to = "PAUSE"
+        back = options.handle(
+            [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0, unicode="", scancode=0)],
+            self.window,
+            self.dest,
+        )
+        self.assertEqual(back, "PAUSE")
+        options.leave_to = "MENU"
+        home = options.handle(
+            [pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=options.back_rect.center, button=1)],
+            self.window,
+            self.dest,
+        )
+        self.assertEqual(home, "MENU")
+
+    def test_simulation_dt_is_zero_while_paused_and_normal_after(self):
+        from main import simulation_dt
+
+        self.assertEqual(simulation_dt(True, 1 / 60), 0.0)
+        self.assertEqual(simulation_dt(True, 0.8), 0.0)
+        self.assertAlmostEqual(simulation_dt(False, 1 / 60), 1 / 60)
+
+    def test_paused_updates_freeze_ship_rocks_shots_and_timers(self):
+        from main import simulation_dt
+
+        updatable = pygame.sprite.Group()
+        drawable = pygame.sprite.Group()
+        shots = pygame.sprite.Group()
+        asteroids = pygame.sprite.Group()
+        player = begin_round(updatable, drawable, shots, asteroids)
+        player.velocity = pygame.Vector2(80, 0)
+        player.invincible = True
+        player.invincible_timer = 2.0
+        player.beam_timer = 3.5
+        rock = Asteroid(200, 200, ASTEROID_MIN_RADIUS)
+        rock.velocity = pygame.Vector2(40, 10)
+        shot = Shot(300, 300)
+        shot.velocity = pygame.Vector2(0, -200)
+        field = next(sprite for sprite in updatable if isinstance(sprite, AsteroidField))
+        field.spawn_timer = 0.25
+        field.guard_timer = 0.8
+        respawn_timer = 4.0
+
+        frozen = {
+            "player": pygame.Vector2(player.position),
+            "rock": pygame.Vector2(rock.position),
+            "shot": pygame.Vector2(shot.position),
+            "beam": player.beam_timer,
+            "shield": player.invincible_timer,
+            "spawn": field.spawn_timer,
+            "guard": field.guard_timer,
+            "respawn": respawn_timer,
+        }
+        paused_dt = simulation_dt(True, 0.5)
+        for _ in range(12):
+            updatable.update(paused_dt)
+            respawn_timer -= paused_dt
+        self.assertEqual(tuple(player.position), tuple(frozen["player"]))
+        self.assertEqual(tuple(rock.position), tuple(frozen["rock"]))
+        self.assertEqual(tuple(shot.position), tuple(frozen["shot"]))
+        self.assertEqual(player.beam_timer, frozen["beam"])
+        self.assertEqual(player.invincible_timer, frozen["shield"])
+        self.assertEqual(field.spawn_timer, frozen["spawn"])
+        self.assertEqual(field.guard_timer, frozen["guard"])
+        self.assertEqual(respawn_timer, frozen["respawn"])
+
+        live_dt = simulation_dt(False, 1 / 60)
+        updatable.update(live_dt)
+        self.assertNotEqual(tuple(player.position), tuple(frozen["player"]))
+        self.assertLess(player.beam_timer, frozen["beam"])
+
+    def test_beam_tone_pauses_and_stops_cleanly(self):
+        import audio
+
+        class FakeChannel:
+            def __init__(self):
+                self.busy = True
+                self.paused = False
+                self.fades = []
+
+            def get_busy(self):
+                return self.busy and not self.paused
+
+            def pause(self):
+                self.paused = True
+
+            def unpause(self):
+                self.paused = False
+
+            def fadeout(self, fade_ms):
+                self.fades.append(fade_ms)
+                self.busy = False
+                self.paused = False
+
+        fake = FakeChannel()
+        original = audio._beam_channel
+        audio._beam_channel = fake
+        audio._beam_paused = False
+        try:
+            audio.pause_beam()
+            self.assertTrue(audio.beam_is_paused())
+            self.assertTrue(fake.paused)
+            audio.resume_beam()
+            self.assertFalse(audio.beam_is_paused())
+            self.assertFalse(fake.paused)
+            audio.pause_beam()
+            audio.stop_beam()
+            self.assertFalse(audio.beam_is_paused())
+            self.assertEqual(fake.fades, [audio.BEAM_FADE_MS])
+            self.assertFalse(fake.busy)
+        finally:
+            audio._beam_channel = original
+            audio._beam_paused = False
+
+    def test_escape_pauses_the_loop_and_resume_has_no_dt_spike(self):
+        from player import Player
+
+        seen = []
+        original = Player.update
+
+        def remember(ship, dt):
+            seen.append((dt, ship.position.x, ship.position.y, ship.beam_timer, ship.invincible_timer))
+            return original(ship, dt)
+
+        Player.update = remember
+        os.environ["ASTRO_DEMO"] = "1"
+        os.environ["ASTRO_MAX_FRAMES"] = "48"
+        os.environ["ASTRO_PAUSE_FRAME"] = "18"
+        os.environ["ASTRO_RESUME_FRAME"] = "36"
+        pause_shot = os.path.join(ROOT, "astro-balls-pause.png")
+        os.environ["ASTRO_PAUSE_SHOT"] = pause_shot
+        log_path = os.path.join(ROOT, "game_state.jsonl")
+        original_log = None
+        if os.path.exists(log_path):
+            with open(log_path, "rb") as handle:
+                original_log = handle.read()
+        import logger
+
+        logger._frame_count = 0
+        logger._state_log_initialized = False
+        logger._event_log_initialized = False
+        try:
+            from main import main
+
+            stats = main()
+        finally:
+            Player.update = original
+            if original_log is None:
+                if os.path.exists(log_path):
+                    os.remove(log_path)
+            else:
+                with open(log_path, "wb") as handle:
+                    handle.write(original_log)
+            for name in (
+                "ASTRO_DEMO",
+                "ASTRO_MAX_FRAMES",
+                "ASTRO_PAUSE_FRAME",
+                "ASTRO_RESUME_FRAME",
+                "ASTRO_PAUSE_SHOT",
+            ):
+                os.environ.pop(name, None)
+        self.assertGreaterEqual(stats["frames"], 48)
+        self.assertGreater(len(seen), 8)
+        # Pause skips Player.update, so a long sit in the menu cannot feed a huge dt.
+        self.assertTrue(all(dt < 0.15 for dt, *_rest in seen))
+        # A skipped clock would bunch the paused time into the first resume frame.
+        self.assertLess(max(dt for dt, *_rest in seen), 0.15)
+        self.assertTrue(os.path.exists(pause_shot))
+        self.assertGreater(os.path.getsize(pause_shot), 1000)
+        if os.path.exists(pause_shot):
+            os.remove(pause_shot)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -30,6 +30,8 @@ class OptionsMenu:
         self.back_rect = pygame.Rect(0, 0, 0, 0)
         self.title_y = 0
         self.note_y = 0
+        # Where BACK goes. Pause sets this to "PAUSE" so Options can return there.
+        self.leave_to = "MENU"
         self._layout()
 
     def _layout(self):
@@ -116,12 +118,12 @@ class OptionsMenu:
     def handle(self, events, window_size, dest, escaped=False):
         if escaped:
             self.confirm_reset = False
-            return "MENU"
+            return self.leave_to
         for event in events:
             if event.type == pygame.KEYDOWN and event.key in (pygame.K_ESCAPE, pygame.K_RETURN):
                 self.confirm_reset = False
                 play("ui_tap")
-                return "MENU"
+                return self.leave_to
             if event.type == pygame.MOUSEBUTTONDOWN and getattr(event, "button", 1) != 1:
                 continue
             if event.type not in (pygame.MOUSEBUTTONDOWN, pygame.FINGERDOWN):
@@ -133,7 +135,7 @@ class OptionsMenu:
             if self.back_rect.collidepoint(point):
                 self.confirm_reset = False
                 play("ui_tap")
-                return "MENU"
+                return self.leave_to
             for group, key, rect in self.hits:
                 if rect.collidepoint(point):
                     self._activate(group, key)
