@@ -5,7 +5,9 @@ import pygame
 from asteroid import Asteroid
 from asteroidfield import AsteroidField, nudge_spawn_rocks, spawn_blocked
 from audio import init as init_audio
+from audio import pause_beam
 from audio import play
+from audio import resume_beam
 from audio import set_output
 from audio import stop_beam
 from backgrounds import BackgroundField
@@ -31,6 +33,7 @@ from haptics import pulse as haptic_pulse
 from logger import log_event, log_state
 from main_menu import MainMenu, load_font, main_menu_rects
 from options_menu import OptionsMenu
+from pause_menu import PauseMenu, draw_pause_button, is_pause_key, pause_button_pressed
 from player import Player
 from shot import Shot
 from viewport import ScreenScaler, logical_to_screen, open_window
@@ -40,6 +43,8 @@ OPTIONS = "OPTIONS"
 PLAYING = "PLAYING"
 SCORES = "SCORES"
 GAME_OVER = "GAME_OVER"
+# Options uses this when it was opened from the pause overlay, not the title screen.
+PAUSE = "PAUSE"
 
 
 def is_android_device() -> bool:
@@ -66,6 +71,22 @@ def begin_round(updatable, drawable, shots, asteroids, difficulty="medium"):
 
 def make_window():
     return open_window(android=is_android_device())
+
+
+def _post_pause_test_events(frame, state):
+    """Optional pause/resume keys for tests and screenshots. Off in a normal launch."""
+    pause_at = int(os.environ.get("ASTRO_PAUSE_FRAME", "0") or "0")
+    resume_at = int(os.environ.get("ASTRO_RESUME_FRAME", "0") or "0")
+    if state != PLAYING:
+        return
+    if pause_at and frame == pause_at:
+        pygame.event.post(
+            pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE, mod=0, unicode="", scancode=0)
+        )
+    if resume_at and frame == resume_at:
+        pygame.event.post(
+            pygame.event.Event(pygame.KEYDOWN, key=pygame.K_p, mod=0, unicode="", scancode=0)
+        )
 
 
 def _post_demo_events(frame, state, scaler):
@@ -121,6 +142,31 @@ def _back_key(event) -> bool:
     if back is not None:
         keys.append(back)
     return event.key in keys
+
+
+def simulation_dt(paused, frame_dt):
+    """Seconds the round should advance this frame.
+
+    The window clock still ticks while paused, so frame_dt stays a normal
+    1/60. Returning 0 here freezes ships, rocks, shots, and timers. Resume
+    then uses the next real frame, not the time spent sitting in the menu.
+    """
+    if paused:
+        return 0.0
+    return frame_dt
+
+
+def hold_round_audio():
+    """Pause the beam tone so it does not play over the pause or title screen."""
+    pause_beam()
+
+
+def release_round_audio(player):
+    """Unpause the beam if it is still firing. Otherwise make sure it is silent."""
+    if player is not None and getattr(player, "beam_timer", 0) > 0:
+        resume_beam()
+    else:
+        stop_beam()
 
 
 def _background_event(event) -> bool:
@@ -233,6 +279,7 @@ def main():
     menu = MainMenu()
     options = OptionsMenu(menu)
     game_over = GameOverScreen(load_font(28, bold=True), load_font(64, bold=True), menu.font_button)
+    pause_menu = PauseMenu()
     touch = TouchController()
     backgrounds = BackgroundField()
     font = load_font(28, bold=True)
@@ -253,6 +300,8 @@ def main():
     respawn_hold = 0.0
     player_alive = False
     paused = False
+    options_from_pause = False
+    frozen_frame = None
     fullscreen = is_android_device()
     windowed_size = scaler.window_size
     dt = 0.0
@@ -274,10 +323,14 @@ def main():
         stats["frames"] = frame
         scaler.sync_from_window(screen)
         _post_demo_events(frame, state, scaler)
+        _post_pause_test_events(frame, state)
         events = pygame.event.get()
 
         quit_game = False
         escaped = False
+        pause_key = False
+        # The same Esc or click that opened pause must not also close it.
+        skip_pause_handle = False
         for event in events:
             if event.type == pygame.QUIT:
                 quit_game = True
@@ -298,36 +351,71 @@ def main():
                     screen = open_window(windowed_size=windowed_size)
                 scaler.sync_from_window(screen)
             elif _background_event(event):
-                paused = True
+                # Phone went to the background. Freeze the round and hold the beam.
+                if state == PLAYING:
+                    paused = True
+                    frozen_frame = None
+                    pause_menu.reset()
+                    skip_pause_handle = True
+                    hold_round_audio()
+                    play("pause_open")
             elif _foreground_event(event):
-                paused = False
+                # Stay paused so the round does not jump the moment the phone wakes.
+                pass
+            elif is_pause_key(event) and state == PLAYING:
+                pause_key = True
             elif _back_key(event):
                 escaped = True
         if quit_game:
             return stats
-        if escaped and state != GAME_OVER:
+
+        scaler.sync_from_window(screen)
+        dest = scaler.dest
+        window_size = scaler.window_size
+
+        if state == PLAYING and not paused:
+            if pause_key or pause_button_pressed(events, window_size, dest):
+                paused = True
+                frozen_frame = None
+                pause_menu.reset()
+                touch.clear()
+                hold_round_audio()
+                play("pause_open")
+                pause_key = False
+                skip_pause_handle = True
+
+        if escaped and state != GAME_OVER and state != PLAYING:
             # Game over handles Back itself so a high score can still be saved.
+            # Play uses Esc as pause, so it never falls through to the title screen.
             if state == MENU:
                 return stats
             if state == OPTIONS:
                 options.confirm_reset = False
                 options._layout()
                 set_output(menu.sfx_volume, menu.muted)
-            if state == PLAYING:
-                stop_beam()
-            state = MENU
+                if options_from_pause:
+                    options.leave_to = MENU
+                    options_from_pause = False
+                    state = PLAYING
+                    paused = True
+                    skip_pause_handle = True
+                    escaped = False
+                else:
+                    state = MENU
+            else:
+                state = MENU
             touch.clear()
 
-        scaler.sync_from_window(screen)
-        dest = scaler.dest
-        window_size = scaler.window_size
+        # While paused, draw with dt 0 so the stars and explosions stay still too.
+        draw_dt = simulation_dt(state == PLAYING and paused, dt)
         try:
-            backgrounds.draw(game_surface, menu.background_id, menu.twinkle, dt)
+            backgrounds.draw(game_surface, menu.background_id, menu.twinkle, draw_dt)
         except pygame.error:
             game_surface.fill(COLOR_BG)
-        for exp in explosions:
-            exp["life"] -= dt
-        explosions[:] = [exp for exp in explosions if exp["life"] > 0]
+        if not (state == PLAYING and paused):
+            for exp in explosions:
+                exp["life"] -= dt
+            explosions[:] = [exp for exp in explosions if exp["life"] > 0]
 
         if state == MENU:
             if not escaped:
@@ -340,10 +428,14 @@ def main():
                     player_alive = True
                     explosions.clear()
                     touch.clear()
+                    paused = False
+                    frozen_frame = None
                     state = PLAYING
                 elif choice == SCORES:
                     state = SCORES
                 elif choice == OPTIONS:
+                    options.leave_to = MENU
+                    options_from_pause = False
                     state = OPTIONS
             if state == MENU:
                 menu.draw(game_surface)
@@ -351,9 +443,16 @@ def main():
         elif state == OPTIONS:
             if not escaped:
                 choice = options.handle(events, window_size, dest, escaped=False)
-                if choice == MENU:
+                if choice in (MENU, PAUSE):
                     set_output(menu.sfx_volume, menu.muted)
-                    state = MENU
+                    if choice == PAUSE or options_from_pause:
+                        options.leave_to = MENU
+                        options_from_pause = False
+                        state = PLAYING
+                        paused = True
+                        skip_pause_handle = True
+                    else:
+                        state = MENU
             if state == OPTIONS:
                 options.draw(game_surface)
 
@@ -368,19 +467,60 @@ def main():
                 menu.draw_scores(game_surface)
 
         elif state == PLAYING:
-            touch.set_style(menu.control_style)
-            touch.set_joy_size(menu.joy_size)
-            signals = touch.process_events(events, window_size, dest, dt)
-            if player_alive and player is not None:
-                player.touch = signals
-                player.fire_mode = menu.fire_mode
-                player.stick_mode = menu.stick_mode
-                player.score = score
-            if not paused:
+            sim_dt = simulation_dt(paused, dt)
+            if paused:
+                action = None if skip_pause_handle else pause_menu.handle(events, window_size, dest)
+                if action == "resume":
+                    paused = False
+                    frozen_frame = None
+                    touch.clear()
+                    release_round_audio(player)
+                    play("pause_close")
+                elif action == "restart":
+                    player = begin_round(updatable, drawable, shots, asteroids, menu.difficulty)
+                    score = 0
+                    lives = difficulty_rules(menu.difficulty)["lives"]
+                    respawn_timer = 0.0
+                    respawn_hold = 0.0
+                    player_alive = True
+                    explosions.clear()
+                    shake_left = 0.0
+                    touch.clear()
+                    paused = False
+                    frozen_frame = None
+                    stop_beam()
+                elif action == "options":
+                    options.leave_to = PAUSE
+                    options.confirm_reset = False
+                    options._layout()
+                    options_from_pause = True
+                    state = OPTIONS
+                elif action == "menu":
+                    updatable.empty()
+                    drawable.empty()
+                    shots.empty()
+                    asteroids.empty()
+                    explosions.clear()
+                    player = None
+                    player_alive = False
+                    touch.clear()
+                    stop_beam()
+                    paused = False
+                    frozen_frame = None
+                    state = MENU
+            else:
+                touch.set_style(menu.control_style)
+                touch.set_joy_size(menu.joy_size)
+                signals = touch.process_events(events, window_size, dest, dt)
+                if player_alive and player is not None:
+                    player.touch = signals
+                    player.fire_mode = menu.fire_mode
+                    player.stick_mode = menu.stick_mode
+                    player.score = score
                 field = _field(updatable)
                 if field is not None and player is not None and player_alive:
                     field.guard_position = player.position
-                updatable.update(dt)
+                updatable.update(sim_dt)
                 hit_player = False
                 for asteroid in list(asteroids):
                     if (
@@ -427,12 +567,12 @@ def main():
                 if state == PLAYING and not player_alive and lives > 0 and player is not None:
                     center = pygame.Vector2(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2)
                     if respawn_timer > 0:
-                        respawn_timer -= dt
+                        respawn_timer -= sim_dt
                     else:
                         if spawn_blocked(asteroids, center, RESPAWN_SAFE_RADIUS):
-                            nudge_spawn_rocks(asteroids, center, dt)
+                            nudge_spawn_rocks(asteroids, center, sim_dt)
                         clear = not spawn_blocked(asteroids, center, RESPAWN_SAFE_RADIUS)
-                        respawn_hold += dt
+                        respawn_hold += sim_dt
                         if clear or respawn_hold >= RESPAWN_READY_SECONDS:
                             player.respawn(center.x, center.y)
                             player.add(updatable, drawable)
@@ -443,30 +583,40 @@ def main():
                                 field.guard_timer = RESPAWN_SPAWN_GUARD_SECONDS
                                 field.guard_position = pygame.Vector2(center)
 
-            for obj in drawable:
-                obj.draw(game_surface)
-            _draw_explosions(game_surface, explosions)
-            if shake_left > 0 and menu.screen_shake:
-                shake_left = max(0.0, shake_left - dt)
-                ox = random.randint(-5, 5)
-                oy = random.randint(-4, 4)
-                snapped = game_surface.copy()
-                backgrounds.draw(game_surface, menu.background_id, menu.twinkle, 0.0)
-                game_surface.blit(snapped, (ox, oy))
-            else:
-                shake_left = 0.0
-            _draw_hud(game_surface, font, score, lives, player, menu.difficulty)
-            if menu.show_fps:
-                fps_text = font.render(format_fps(clock.get_fps(), clock.get_rawtime()), True, COLOR_TEXT_DIM)
-                game_surface.blit(fps_text, fps_text.get_rect(midtop=(SCREEN_WIDTH // 2, 8)))
-            if not player_alive and lives > 0 and state == PLAYING:
-                if respawn_timer > 0:
-                    cue = f"Respawn in {max(respawn_timer, 0):.0f}"
+            if state == PLAYING:
+                # After the first paused draw, reuse that picture so flames and stars stay still.
+                if paused and frozen_frame is not None:
+                    game_surface.blit(frozen_frame, (0, 0))
                 else:
-                    cue = "READY"
-                wait = font.render(cue, True, COLOR_HUD)
-                game_surface.blit(wait, wait.get_rect(center=(SCREEN_WIDTH // 2, 48)))
-            touch.draw(game_surface)
+                    for obj in drawable:
+                        obj.draw(game_surface)
+                    _draw_explosions(game_surface, explosions)
+                    if shake_left > 0 and menu.screen_shake and not paused:
+                        shake_left = max(0.0, shake_left - dt)
+                        ox = random.randint(-5, 5)
+                        oy = random.randint(-4, 4)
+                        snapped = game_surface.copy()
+                        backgrounds.draw(game_surface, menu.background_id, menu.twinkle, 0.0)
+                        game_surface.blit(snapped, (ox, oy))
+                    elif not paused:
+                        shake_left = 0.0
+                    _draw_hud(game_surface, font, score, lives, player, menu.difficulty)
+                    if menu.show_fps:
+                        fps_text = font.render(format_fps(clock.get_fps(), clock.get_rawtime()), True, COLOR_TEXT_DIM)
+                        game_surface.blit(fps_text, fps_text.get_rect(midtop=(SCREEN_WIDTH // 2, 8)))
+                    if not player_alive and lives > 0 and state == PLAYING:
+                        if respawn_timer > 0:
+                            cue = f"Respawn in {max(respawn_timer, 0):.0f}"
+                        else:
+                            cue = "READY"
+                        wait = font.render(cue, True, COLOR_HUD)
+                        game_surface.blit(wait, wait.get_rect(center=(SCREEN_WIDTH // 2, 48)))
+                    touch.draw(game_surface)
+                    draw_pause_button(game_surface, pause_menu.font_hud)
+                    if paused:
+                        frozen_frame = game_surface.copy()
+                if paused and state == PLAYING:
+                    pause_menu.draw(game_surface)
             stats["score"] = score
             stats["max_shots"] = max(stats["max_shots"], len(shots))
             stats["max_asteroids"] = max(stats["max_asteroids"], len(asteroids))
@@ -493,6 +643,8 @@ def main():
                     player_alive = True
                     explosions.clear()
                     touch.clear()
+                    paused = False
+                    frozen_frame = None
                     state = PLAYING
                 else:
                     updatable.empty()
@@ -514,6 +666,8 @@ def main():
         # Keep a mid-run frame so a later game-over screen does not replace the action shot.
         if frame == 200 or (max_frames and frame >= max_frames and state == PLAYING):
             _save_surface(screen, "ASTRO_SCREENSHOT")
+        if paused and state == PLAYING:
+            _save_surface(screen, "ASTRO_PAUSE_SHOT")
         pygame.display.flip()
 
         if fast:
