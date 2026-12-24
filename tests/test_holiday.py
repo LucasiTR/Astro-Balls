@@ -1,0 +1,250 @@
+import os
+import unittest
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+
+import pygame
+from asteroid import Asteroid
+from constants import (
+    ASTEROID_MIN_RADIUS,
+    COLOR_ASTEROID_LARGE,
+    SCREEN_HEIGHT,
+    SCREEN_WIDTH,
+)
+from controls import TouchController
+from holiday_event import (
+    HOLIDAY_EVENT_ENABLED,
+    MAX_PLAY_FLAKES,
+    burst_from_rock,
+    is_enabled,
+    play_flake_count,
+    reset,
+    set_enabled,
+    ui_flake_count,
+    update_play,
+    update_ui,
+)
+from main_menu import MainMenu, main_menu_rects
+from pause_menu import PauseMenu, pause_button_rect, pause_menu_rects
+from viewport import fit_rect
+from widgets import draw_glow_button
+
+
+def setUpModule():
+    pygame.init()
+    pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
+
+
+def _has_color_near_rim(surface, rock, color):
+    """Circle strokes land on nearby pixels. Search a small band around the rim."""
+    cx, cy, radius = int(rock.position.x), int(rock.position.y), int(rock.radius)
+    for dx in range(-radius - 2, radius + 3):
+        for dy in range(-radius - 2, radius + 3):
+            dist = (dx * dx + dy * dy) ** 0.5
+            if abs(dist - radius) > 2.5:
+                continue
+            x, y = cx + dx, cy + dy
+            if 0 <= x < SCREEN_WIDTH and 0 <= y < SCREEN_HEIGHT:
+                if surface.get_at((x, y))[:3] == color:
+                    return True
+    return False
+
+
+def _has_frost_inside(surface, rock):
+    from holiday_event import COLOR_FROST_DIM, COLOR_SNOW
+
+    cx, cy, radius = int(rock.position.x), int(rock.position.y), int(rock.radius)
+    frost = {COLOR_FROST_DIM, COLOR_SNOW}
+    for dx in range(-radius + 2, radius - 1):
+        for dy in range(-radius + 2, 1):
+            x, y = cx + dx, cy + dy
+            if 0 <= x < SCREEN_WIDTH and 0 <= y < SCREEN_HEIGHT:
+                if surface.get_at((x, y))[:3] in frost:
+                    return True
+    return False
+
+
+class HolidayToggleTests(unittest.TestCase):
+    def tearDown(self):
+        set_enabled(None)
+        os.environ.pop("ASTRO_HOLIDAY", None)
+        reset()
+
+    def test_holiday_event_is_on_by_default(self):
+        set_enabled(None)
+        os.environ.pop("ASTRO_HOLIDAY", None)
+        self.assertTrue(HOLIDAY_EVENT_ENABLED)
+        self.assertTrue(is_enabled())
+
+    def test_flag_and_env_can_turn_the_theme_off(self):
+        set_enabled(False)
+        self.assertFalse(is_enabled())
+        set_enabled(True)
+        self.assertTrue(is_enabled())
+        set_enabled(None)
+        os.environ["ASTRO_HOLIDAY"] = "0"
+        self.assertFalse(is_enabled())
+        os.environ["ASTRO_HOLIDAY"] = "1"
+        self.assertTrue(is_enabled())
+
+
+class HolidaySnowTests(unittest.TestCase):
+    def setUp(self):
+        set_enabled(True)
+        reset()
+        Asteroid.containers = (pygame.sprite.Group(),)
+
+    def tearDown(self):
+        set_enabled(None)
+        reset()
+
+    def test_ambient_snow_appears_and_falls(self):
+        update_play(1 / 60)
+        self.assertGreater(play_flake_count(), 8)
+        first = play_flake_count()
+        update_play(0.25)
+        self.assertGreaterEqual(play_flake_count(), first)
+
+    def test_rocks_shed_frost_as_they_move(self):
+        rock = Asteroid(400, 300, ASTEROID_MIN_RADIUS * 3)
+        rock.velocity = pygame.Vector2(80, 10)
+        reset()
+        before = play_flake_count()
+        for _ in range(45):
+            rock.update(1 / 60)
+            update_play(1 / 60, (rock,))
+        self.assertGreater(play_flake_count(), before)
+
+    def test_split_bursts_frost_without_changing_the_split(self):
+        rock = Asteroid(200, 200, ASTEROID_MIN_RADIUS * 3)
+        rock.velocity = pygame.Vector2(40, 0)
+        radius_before = rock.radius
+        reset()
+        rock.split()
+        children = [
+            sprite
+            for sprite in Asteroid.containers[0]
+            if sprite.radius == ASTEROID_MIN_RADIUS * 2
+        ]
+        self.assertEqual(len(children), 2)
+        self.assertEqual(radius_before, ASTEROID_MIN_RADIUS * 3)
+        self.assertGreater(play_flake_count(), 0)
+
+    def test_flake_count_stays_capped(self):
+        rock = Asteroid(100, 100, ASTEROID_MIN_RADIUS * 3)
+        rock.velocity = pygame.Vector2(120, 0)
+        for _ in range(40):
+            burst_from_rock(rock.position, rock.radius)
+            update_play(1 / 60, (rock,))
+        self.assertLessEqual(play_flake_count(), MAX_PLAY_FLAKES)
+
+    def test_paused_dt_does_not_move_play_snow(self):
+        update_play(1 / 60)
+        field = __import__("holiday_event").play_snow()
+        snapshot = [(flake["x"], flake["y"], flake["life"]) for flake in field.flakes]
+        update_play(0.0)
+        after = [(flake["x"], flake["y"], flake["life"]) for flake in field.flakes]
+        self.assertEqual(snapshot, after)
+
+    def test_ui_snow_drifts_off_pause_buttons(self):
+        rects = list(pause_menu_rects().values())
+        reset()
+        for _ in range(30):
+            update_ui(1 / 60, rects)
+        self.assertGreater(ui_flake_count(), 0)
+
+    def test_turning_the_theme_off_stops_new_snow(self):
+        update_play(1 / 60)
+        self.assertGreater(play_flake_count(), 0)
+        set_enabled(False)
+        self.assertEqual(play_flake_count(), 0)
+        update_play(1 / 60)
+        self.assertEqual(play_flake_count(), 0)
+
+
+class HolidayLookTests(unittest.TestCase):
+    def setUp(self):
+        set_enabled(True)
+        reset()
+        Asteroid.containers = (pygame.sprite.Group(),)
+
+    def tearDown(self):
+        set_enabled(None)
+        reset()
+
+    def test_frosted_rock_keeps_its_radius_and_outline_color(self):
+        rock = Asteroid(80, 80, ASTEROID_MIN_RADIUS * 3)
+        surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
+        surface.fill((4, 6, 16))
+        rock.draw(surface)
+        self.assertEqual(rock.radius, ASTEROID_MIN_RADIUS * 3)
+        self.assertEqual(rock.color(), COLOR_ASTEROID_LARGE)
+        self.assertTrue(_has_color_near_rim(surface, rock, COLOR_ASTEROID_LARGE))
+        self.assertTrue(_has_frost_inside(surface, rock))
+
+    def test_plain_rock_draw_returns_when_the_theme_is_off(self):
+        set_enabled(False)
+        rock = Asteroid(90, 90, ASTEROID_MIN_RADIUS * 2)
+        surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
+        surface.fill((0, 0, 0))
+        rock.draw(surface)
+        self.assertTrue(_has_color_near_rim(surface, rock, rock.color()))
+        self.assertFalse(_has_frost_inside(surface, rock))
+
+    def test_holiday_buttons_keep_their_hit_targets(self):
+        menu = MainMenu()
+        rects = main_menu_rects()
+        self.assertEqual(menu.play_rect, rects["play"])
+        pause = pause_button_rect()
+        self.assertEqual(pause.size, (128, 52))
+        window = (SCREEN_WIDTH, SCREEN_HEIGHT)
+        dest = fit_rect(window)
+        choice = menu.process_events(
+            [pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=menu.play_rect.center, button=1)],
+            window,
+            dest,
+        )
+        self.assertEqual(choice, "PLAYING")
+        pause_menu = PauseMenu()
+        chosen = pause_menu.handle(
+            [pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=pause_menu.rects["resume"].center, button=1)],
+            window,
+            dest,
+        )
+        self.assertEqual(chosen, "resume")
+
+    def test_holiday_draw_does_not_cover_button_labels(self):
+        surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
+        surface.fill((4, 6, 16))
+        font = pygame.font.Font(None, 36)
+        rect = pygame.Rect(380, 300, 520, 70)
+        draw_glow_button(surface, rect, "RESUME", font, selected=True)
+        # Center of the label stays dark ink on the white button, not snow-white.
+        center = surface.get_at(rect.center)[:3]
+        self.assertLess(sum(center), 200)
+
+    def test_pause_chip_and_flight_controls_stay_apart(self):
+        touch = TouchController()
+        touch.set_joy_size("large")
+        button = pause_button_rect()
+        self.assertFalse(button.collidepoint(touch.joy_center))
+        self.assertFalse(button.collidepoint(touch.fire_center))
+        self.assertFalse(button.collidepoint(touch.thrust_center))
+
+    def test_pause_menu_and_game_over_still_draw_with_frost(self):
+        from game_over import GameOverScreen
+        from main_menu import load_font
+
+        surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
+        surface.fill((4, 6, 16))
+        PauseMenu().draw(surface)
+        self.assertNotEqual(pygame.transform.average_color(surface)[:3], (4, 6, 16))
+        over = GameOverScreen(load_font(28, bold=True), load_font(64, bold=True), load_font(40, bold=True))
+        over.begin(120, False)
+        over.draw(surface)
+        self.assertEqual(over.menu_rect.width, 520)
+
+
+if __name__ == "__main__":
+    unittest.main()

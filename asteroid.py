@@ -55,13 +55,25 @@ class Asteroid(CircleShape):
         return COLOR_ASTEROID_LARGE
 
     def draw(self, screen) -> None:
+        from holiday_event import draw_frosted_asteroid, is_enabled
+
+        # Holiday frost is paint only. Radius and the hit circle stay the same.
+        if is_enabled():
+            draw_frosted_asteroid(screen, self)
+            return
         pygame.draw.circle(screen, self.color(), self.position, self.radius, LINE_WIDTH)
 
     def split(self):
         self.kill()
         if self.radius <= ASTEROID_MIN_RADIUS:
+            from holiday_event import burst_from_rock
+
+            burst_from_rock(self.position, self.radius)
             return
         log_event("asteroid_split")
+        from holiday_event import burst_from_rock
+
+        burst_from_rock(self.position, self.radius)
         random_angle = random.uniform(20, 50)
         vector_one = self.velocity.rotate(random_angle)
         vector_two = self.velocity.rotate(-random_angle)

@@ -30,6 +30,15 @@ from controls import TouchController
 from difficulty import apply_to_field, difficulty_rules
 from game_over import GameOverScreen
 from haptics import pulse as haptic_pulse
+from holiday_event import draw_play as draw_holiday_play
+from holiday_event import draw_ui as draw_holiday_ui
+from holiday_event import game_over_button_rects
+from holiday_event import menu_button_rects
+from holiday_event import options_button_rects
+from holiday_event import pause_ui_rects
+from holiday_event import reset as reset_holiday
+from holiday_event import update_play as update_holiday_play
+from holiday_event import update_ui as update_holiday_ui
 from logger import log_event, log_state
 from main_menu import MainMenu, load_font, main_menu_rects
 from options_menu import OptionsMenu
@@ -66,6 +75,7 @@ def begin_round(updatable, drawable, shots, asteroids, difficulty="medium"):
     player = Player(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2)
     field = AsteroidField()
     apply_to_field(field, difficulty)
+    reset_holiday()
     return player
 
 
@@ -438,7 +448,11 @@ def main():
                     options_from_pause = False
                     state = OPTIONS
             if state == MENU:
+                update_holiday_play(dt)
+                update_holiday_ui(dt, menu_button_rects(menu))
+                draw_holiday_play(game_surface)
                 menu.draw(game_surface)
+                draw_holiday_ui(game_surface)
 
         elif state == OPTIONS:
             if not escaped:
@@ -454,7 +468,11 @@ def main():
                     else:
                         state = MENU
             if state == OPTIONS:
+                update_holiday_play(dt)
+                update_holiday_ui(dt, options_button_rects(options))
+                draw_holiday_play(game_surface)
                 options.draw(game_surface)
+                draw_holiday_ui(game_surface)
 
         elif state == SCORES:
             if not escaped:
@@ -464,6 +482,8 @@ def main():
                     elif event.type in (pygame.MOUSEBUTTONDOWN, pygame.FINGERDOWN):
                         state = MENU
             if state == SCORES:
+                update_holiday_play(dt)
+                draw_holiday_play(game_surface)
                 menu.draw_scores(game_surface)
 
         elif state == PLAYING:
@@ -591,6 +611,9 @@ def main():
                     for obj in drawable:
                         obj.draw(game_surface)
                     _draw_explosions(game_surface, explosions)
+                    # Snow sits over the rocks and under the HUD, so scores stay crisp.
+                    update_holiday_play(sim_dt, asteroids)
+                    draw_holiday_play(game_surface)
                     if shake_left > 0 and menu.screen_shake and not paused:
                         shake_left = max(0.0, shake_left - dt)
                         ox = random.randint(-5, 5)
@@ -617,6 +640,9 @@ def main():
                         frozen_frame = game_surface.copy()
                 if paused and state == PLAYING:
                     pause_menu.draw(game_surface)
+                    # Pause-menu flakes keep drifting even though the round is frozen.
+                    update_holiday_ui(dt, pause_ui_rects(pause_menu))
+                    draw_holiday_ui(game_surface)
             stats["score"] = score
             stats["max_shots"] = max(stats["max_shots"], len(shots))
             stats["max_asteroids"] = max(stats["max_asteroids"], len(asteroids))
@@ -658,7 +684,11 @@ def main():
                     stop_beam()
                     state = MENU
             if state == GAME_OVER:
+                update_holiday_play(dt)
+                update_holiday_ui(dt, game_over_button_rects(game_over))
+                draw_holiday_play(game_surface)
                 game_over.draw(game_surface)
+                draw_holiday_ui(game_surface)
 
         scaler.present(screen, game_surface)
         if frame == 3:
