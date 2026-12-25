@@ -64,6 +64,12 @@ MAX_UI_FLAKES = 48
 ICE_VARIANTS = 8
 MAX_ASTEROID_SPRITES = 72
 MAX_FLAKE_SPRITES = 48
+SHARD_SHAPES = 7
+SHARD_ANGLES = 8
+SHARD_SIZES = (12, 17, 22)
+MAX_SHARD_SPRITES = 168
+MAX_SHARDS = 96
+SHATTER_LIFE = 0.42
 
 # Runtime override used by tests. None means "follow the flag and env".
 _runtime_enabled = None
@@ -76,6 +82,10 @@ _flake_cache = {}
 _flake_cache_order = []
 _pause_panel_cache = {}
 _pause_chip_cache = {}
+_shard_cache = {}
+_shard_cache_order = []
+_shards = []
+_shatter_rng = random.Random(91)
 
 
 def is_enabled() -> bool:
@@ -103,6 +113,7 @@ def reset() -> None:
     """Clear live flakes. Call when a round starts or the theme turns off."""
     play_snow().clear()
     ui_snow().clear()
+    _shards.clear()
 
 
 def play_snow():
@@ -135,6 +146,14 @@ def flake_cache_size() -> int:
     return len(_flake_cache)
 
 
+def shard_cache_size() -> int:
+    return len(_shard_cache)
+
+
+def shatter_shard_count() -> int:
+    return len(_shards)
+
+
 def clear_sprite_caches() -> None:
     """Drop cached holiday sprites. Tests use this to start from a known cache."""
     _asteroid_cache.clear()
@@ -143,6 +162,8 @@ def clear_sprite_caches() -> None:
     _flake_cache_order.clear()
     _pause_panel_cache.clear()
     _pause_chip_cache.clear()
+    _shard_cache.clear()
+    _shard_cache_order.clear()
 
 
 def _display_ready() -> bool:
@@ -767,3 +788,96 @@ def game_over_button_rects(screen):
 def pause_ui_rects(pause_menu):
     rects = list(pause_menu.rects.values())
     return rects
+
+
+# Angular ice shards. Painted once, then blitted as they fly and tumble.
+_SHARD_POINTS = (
+    ((0, -10), (7, -3), (4, 8), (-6, 5), (-8, -2)),
+    ((-2, -9), (8, -4), (6, 6), (-3, 9), (-9, 1)),
+    ((1, -8), (9, 0), (2, 9), (-7, 6), (-6, -5)),
+    ((-4, -8), (5, -7), (8, 3), (0, 9), (-8, 2)),
+    ((0, -11), (6, -1), (3, 7), (-5, 8), (-7, -4)),
+    ((-1, -7), (8, -5), (7, 5), (-2, 8), (-9, 0)),
+    ((2, -9), (7, 2), (1, 10), (-8, 4), (-5, -6)),
+)
+
+
+def _shard_sprite(shape, angle_index, size):
+    key = (int(shape) % SHARD_SHAPES, int(angle_index) % SHARD_ANGLES, int(size))
+    cached = _shard_cache.get(key)
+    if cached is not None:
+        return cached
+    extent = int(size) + 4
+    sprite = pygame.Surface((extent * 2, extent * 2), pygame.SRCALPHA)
+    scale = size / 10.0
+    points = []
+    for x, y in _SHARD_POINTS[key[0]]:
+        points.append((extent + x * scale, extent + y * scale))
+    pygame.draw.polygon(sprite, (186, 224, 240, 230), points)
+    pygame.draw.polygon(sprite, COLOR_ICE_HIGHLIGHT, points, 2)
+    # A bright facet nick so the shard reads as ice, not a flat chip.
+    pygame.draw.line(sprite, COLOR_SNOW, points[0], points[2], 1)
+    turned = pygame.transform.rotate(sprite, key[1] * (360.0 / SHARD_ANGLES))
+    packed = (_prepare_sprite(turned), (turned.get_width() // 2, turned.get_height() // 2))
+    return _remember(_shard_cache, _shard_cache_order, key, packed, MAX_SHARD_SPRITES)
+
+
+def spawn_ice_shatter(position, radius=20) -> None:
+    """Break an ice boulder into flying shards and a puff of frost."""
+    if not is_enabled():
+        return
+    radius = max(12.0, float(radius))
+    count = 8 if radius < 30 else 11 if radius < 50 else 14
+    for _ in range(count):
+        if len(_shards) >= MAX_SHARDS:
+            break
+        angle = _shatter_rng.uniform(0.0, math.tau)
+        speed = _shatter_rng.uniform(70.0, 160.0) * (0.85 + radius / 90.0)
+        size = _shatter_rng.choice(SHARD_SIZES)
+        if radius < 28:
+            size = 12
+        elif radius < 48 and size == 22:
+            size = 17
+        _shards.append(
+            {
+                "x": float(position.x) + math.cos(angle) * radius * 0.25,
+                "y": float(position.y) + math.sin(angle) * radius * 0.25,
+                "vx": math.cos(angle) * speed,
+                "vy": math.sin(angle) * speed,
+                "shape": _shatter_rng.randrange(SHARD_SHAPES),
+                "angle": _shatter_rng.randrange(SHARD_ANGLES),
+                "spin": _shatter_rng.choice((-1, 1)),
+                "spin_timer": 0.0,
+                "size": size,
+                "life": SHATTER_LIFE,
+                "max": SHATTER_LIFE,
+            }
+        )
+    burst_from_rock(position, radius)
+
+
+def update_ice_shatter(dt) -> None:
+    if dt <= 0 or not _shards:
+        return
+    alive = []
+    for shard in _shards:
+        shard["x"] += shard["vx"] * dt
+        shard["y"] += shard["vy"] * dt
+        shard["vy"] += 28.0 * dt
+        shard["life"] -= dt
+        shard["spin_timer"] += dt
+        if shard["spin_timer"] >= 0.045:
+            shard["spin_timer"] = 0.0
+            shard["angle"] = (shard["angle"] + shard["spin"]) % SHARD_ANGLES
+        if shard["life"] > 0:
+            alive.append(shard)
+    _shards[:] = alive
+
+
+def draw_ice_shatter(surface) -> None:
+    if not is_enabled():
+        return
+    blit = surface.blit
+    for shard in _shards:
+        sprite, anchor = _shard_sprite(shard["shape"], shard["angle"], shard["size"])
+        blit(sprite, (int(shard["x"]) - anchor[0], int(shard["y"]) - anchor[1]))

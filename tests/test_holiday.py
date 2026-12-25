@@ -23,6 +23,11 @@ from holiday_event import (
     MAX_PLAY_FLAKES,
     asteroid_cache_size,
     asteroid_frost_marks,
+    draw_ice_shatter,
+    shard_cache_size,
+    shatter_shard_count,
+    spawn_ice_shatter,
+    update_ice_shatter,
     asteroid_icicles,
     asteroid_sprite,
     burst_from_rock,
@@ -258,6 +263,24 @@ class HolidayAudioTests(unittest.TestCase):
         self.assertEqual(audio.cue_name("pause_move"), "pause_move")
         self.assertEqual(audio.cue_name("pause_select"), "pause_select")
         self.assertEqual(audio.cue_name("ui_tap"), "ui_tap")
+        self.assertEqual(audio.cue_name("asteroid"), "asteroid")
+        self.assertEqual(audio.cue_name("explosion"), "explosion")
+
+    def test_holiday_rock_break_uses_ice_shatter_sound(self):
+        audio = self.audio
+        self.assertIn("ice_shatter", audio._sounds)
+        self.assertEqual(audio.cue_name("asteroid"), "ice_shatter")
+        self.assertEqual(audio.cue_name("explosion"), "explosion")
+        length = audio._sounds["ice_shatter"].get_length()
+        self.assertGreaterEqual(length, 0.35)
+        self.assertLessEqual(length, 0.55)
+        self.assertTrue(os.path.exists(os.path.join(ROOT, "assets", "sounds", "IceShatter.wav")))
+        audio.set_output(0.4, False)
+        self.assertAlmostEqual(audio._sounds["ice_shatter"].get_volume(), 0.4, delta=0.02)
+        audio.set_output(1.0, True)
+        self.assertEqual(audio._sounds["ice_shatter"].get_volume(), 0.0)
+        # Ship explosion stays the original cue even in holiday mode.
+        self.assertEqual(audio.cue_name("explosion"), "explosion")
 
 
 class HolidayLookTests(unittest.TestCase):
@@ -441,6 +464,41 @@ class HolidayLookTests(unittest.TestCase):
         self.assertLessEqual(asteroid_cache_size(), 3 * ICE_VARIANTS)
         self.assertGreater(asteroid_cache_size(), 3)
         self.assertLessEqual(flake_cache_size(), MAX_FLAKE_SPRITES)
+
+    def test_ice_shatter_spawns_shards_and_keeps_the_cache_bounded(self):
+        from holiday_event import MAX_SHARD_SPRITES, reset
+
+        clear_sprite_caches()
+        reset()
+        set_enabled(True)
+        spawn_ice_shatter(pygame.Vector2(400, 300), 60)
+        self.assertGreaterEqual(shatter_shard_count(), 8)
+        surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
+        surface.fill((4, 6, 16))
+        draw_ice_shatter(surface)
+        first = shard_cache_size()
+        self.assertGreaterEqual(first, 1)
+        update_ice_shatter(1 / 60)
+        draw_ice_shatter(surface)
+        self.assertLessEqual(shard_cache_size(), MAX_SHARD_SPRITES)
+        # A second draw reuses the cached shard sprites.
+        before = shard_cache_size()
+        draw_ice_shatter(surface)
+        self.assertEqual(shard_cache_size(), before)
+        for _ in range(12):
+            spawn_ice_shatter(pygame.Vector2(200, 200), 40)
+            draw_ice_shatter(surface)
+        self.assertLessEqual(shard_cache_size(), MAX_SHARD_SPRITES)
+        update_ice_shatter(1.0)
+        self.assertEqual(shatter_shard_count(), 0)
+
+    def test_holiday_off_keeps_the_original_break_visual(self):
+        from holiday_event import reset
+
+        reset()
+        set_enabled(False)
+        spawn_ice_shatter(pygame.Vector2(300, 300), 40)
+        self.assertEqual(shatter_shard_count(), 0)
 
 
 if __name__ == "__main__":

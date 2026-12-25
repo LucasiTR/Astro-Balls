@@ -1,6 +1,7 @@
 import array
 import math
 import os
+import random
 
 import pygame
 
@@ -62,6 +63,7 @@ def init() -> None:
     _reserve_beam_channel()
     _load_ui_blips()
     _load_sleigh_bells()
+    _load_ice_shatter()
 
 
 def _reserve_beam_channel():
@@ -203,8 +205,73 @@ def _load_sleigh_bells():
         _store_sound(name, raw)
 
 
+def synthesize_ice_shatter(sample_rate=44100, seconds=0.46, peak=0.28):
+    """Sharp crack plus crystalline tinkles. Fallback if IceShatter.wav is missing."""
+    frames = max(1, int(sample_rate * seconds))
+    rng = random.Random(20261225)
+    clinks = []
+    for i in range(11):
+        clinks.append(
+            (
+                0.018 + i * 0.028 + rng.uniform(0.0, 0.012),
+                rng.uniform(2400.0, 6200.0),
+                rng.uniform(0.035, 0.070),
+                rng.uniform(0.28, 0.62),
+            )
+        )
+    raw = []
+    peak_seen = 1e-6
+    noise_rng = random.Random(7)
+    for i in range(frames):
+        t = i / sample_rate
+        crack_env = math.exp(-t / 0.018) if t < 0.08 else 0.0
+        noise = noise_rng.uniform(-1.0, 1.0) * crack_env
+        crack = 0.85 * crack_env * math.sin(2.0 * math.pi * (1800.0 - 900.0 * t) * t)
+        sample = 0.55 * noise + crack
+        for start, freq, decay, amp in clinks:
+            if t < start:
+                continue
+            dt = t - start
+            env = math.exp(-dt / decay) * min(1.0, dt / 0.0008)
+            tone = (
+                math.sin(2.0 * math.pi * freq * dt)
+                + 0.45 * math.sin(2.0 * math.pi * freq * 2.17 * dt)
+                + 0.22 * math.sin(2.0 * math.pi * freq * 3.41 * dt)
+            )
+            sample += amp * env * tone
+        if t > seconds - 0.05:
+            sample *= max(0.0, (seconds - t) / 0.05)
+        raw.append(sample)
+        peak_seen = max(peak_seen, abs(sample))
+    scale = peak / peak_seen
+    samples = array.array("h")
+    for value in raw:
+        packed = int(max(-32767, min(32767, value * scale * 32767)))
+        samples.append(packed)
+        samples.append(packed)
+    return samples.tobytes(), frames / sample_rate
+
+
+def _load_ice_shatter():
+    path = asset_path("assets", "sounds", "IceShatter.wav")
+    try:
+        _sounds["ice_shatter"] = pygame.mixer.Sound(path)
+        return
+    except (pygame.error, FileNotFoundError, OSError):
+        pass
+    raw, _length = synthesize_ice_shatter()
+    _store_sound("ice_shatter", raw)
+
+
 def cue_name(name: str) -> str:
-    """Holiday pause uses sleigh bells. The original cue stays when the theme is off."""
+    """Holiday pause uses sleigh bells. A rock break becomes an ice shatter."""
+    try:
+        from holiday_event import is_enabled
+    except ImportError:
+        is_enabled = None
+    holiday = bool(is_enabled and is_enabled())
+    if name == "asteroid" and holiday and "ice_shatter" in _sounds:
+        return "ice_shatter"
     if name not in PAUSE_CUES:
         return name
     try:

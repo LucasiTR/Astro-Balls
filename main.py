@@ -189,11 +189,21 @@ def _foreground_event(event) -> bool:
     return any(event.type == getattr(pygame, name) for name in names if hasattr(pygame, name))
 
 
-def _spawn_explosion(explosions, pos):
+def _spawn_explosion(explosions, pos, radius=16):
     explosions.append({"pos": pygame.Vector2(pos), "life": 0.35, "max": 0.35, "radius": 16})
+    from holiday_event import is_enabled, spawn_ice_shatter
+
+    if is_enabled():
+        spawn_ice_shatter(pos, radius)
 
 
 def _draw_explosions(surface, explosions):
+    from holiday_event import draw_ice_shatter, is_enabled
+
+    # Holiday rocks shatter into ice. The ship still uses its own explosion sound.
+    if is_enabled():
+        draw_ice_shatter(surface)
+        return
     for exp in explosions:
         # Life counts down, so the ring grows as the burst fades. No full-screen veil.
         grown = exp["radius"] * (1.4 + (1.0 - exp["life"] / exp["max"]))
@@ -263,7 +273,7 @@ def apply_beam(player, asteroids, explosions, score):
         score += asteroid.score(ASTEROID_MIN_RADIUS)
         play("asteroid")
         log_event("asteroid_beam")
-        _spawn_explosion(explosions, asteroid.position)
+        _spawn_explosion(explosions, asteroid.position, asteroid.radius)
         asteroid.kill()
     return score
 
@@ -426,6 +436,9 @@ def main():
             for exp in explosions:
                 exp["life"] -= dt
             explosions[:] = [exp for exp in explosions if exp["life"] > 0]
+            from holiday_event import update_ice_shatter
+
+            update_ice_shatter(dt)
 
         if state == MENU:
             if not escaped:
@@ -575,7 +588,7 @@ def main():
                     for shot in list(shots):
                         if asteroid.collides_with(shot):
                             score = _award_split(asteroid, score)
-                            _spawn_explosion(explosions, asteroid.position)
+                            _spawn_explosion(explosions, asteroid.position, asteroid.radius)
                             if menu.screen_shake:
                                 shake_left = 0.12
                             shot.kill()
