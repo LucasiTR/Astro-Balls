@@ -78,6 +78,9 @@ def draw_pause_button(surface, font) -> None:
     rect = pause_button_rect()
     pygame.draw.rect(surface, (10, 16, 32), rect, border_radius=10)
     pygame.draw.rect(surface, COLOR_SHIP, rect, 2, border_radius=10)
+    from holiday_event import decorate_pause_chip
+
+    decorate_pause_chip(surface, rect)
     # Classic pause glyph, sitting left of the word.
     bar_h = 18
     bar_w = 5
@@ -184,6 +187,10 @@ class PauseMenu:
         # Dark space color, not pure black, so the 0.3.0 palette still reads through.
         veil.fill((*COLOR_BG, 175))
         surface.blit(veil, (0, 0))
+
+        from holiday_event import decorate_pause_panel
+
+        decorate_pause_panel(surface, self.rects)
 
         title = self.font_title.render("PAUSED", True, COLOR_HUD)
         surface.blit(title, title.get_rect(center=(SCREEN_WIDTH // 2, 140)))

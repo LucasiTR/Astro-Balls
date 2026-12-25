@@ -118,6 +118,12 @@ class MainMenu:
     def draw(self, screen):
         title = self._title_surface()
         screen.blit(title, title.get_rect(center=(constants.SCREEN_WIDTH // 2, 140)))
+        from holiday_event import decorate_heading, is_enabled
+
+        if is_enabled():
+            decorate_heading(screen, (constants.SCREEN_WIDTH // 2, 188), width=260)
+            caption = self.font_small.render("Winter skies", True, (186, 220, 236))
+            screen.blit(caption, caption.get_rect(center=(constants.SCREEN_WIDTH // 2, 210)))
         draw_glow_button(screen, self.play_rect, "PLAY", self.font_button)
         draw_glow_button(screen, self.scores_rect, "SCORES", self.font_button)
         draw_glow_button(screen, self.options_rect, "OPTIONS", self.font_button)

@@ -99,6 +99,9 @@ class GameOverScreen:
     def draw(self, screen):
         title = self.big_font.render("GAME OVER", True, COLOR_HUD)
         screen.blit(title, title.get_rect(center=(SCREEN_WIDTH // 2, 78)))
+        from holiday_event import decorate_heading
+
+        decorate_heading(screen, (SCREEN_WIDTH // 2, 108), width=240)
         points = self.font.render(f"Score  {self.score}", True, COLOR_HUD)
         screen.blit(points, points.get_rect(center=(SCREEN_WIDTH // 2, 140)))
         if self.qualifies:

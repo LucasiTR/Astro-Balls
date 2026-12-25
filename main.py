@@ -30,6 +30,15 @@ from controls import TouchController
 from difficulty import apply_to_field, difficulty_rules
 from game_over import GameOverScreen
 from haptics import pulse as haptic_pulse
+from holiday_event import draw_play as draw_holiday_play
+from holiday_event import draw_ui as draw_holiday_ui
+from holiday_event import game_over_button_rects
+from holiday_event import menu_button_rects
+from holiday_event import options_button_rects
+from holiday_event import pause_ui_rects
+from holiday_event import reset as reset_holiday
+from holiday_event import update_play as update_holiday_play
+from holiday_event import update_ui as update_holiday_ui
 from logger import log_event, log_state
 from main_menu import MainMenu, load_font, main_menu_rects
 from options_menu import OptionsMenu
@@ -66,6 +75,7 @@ def begin_round(updatable, drawable, shots, asteroids, difficulty="medium"):
     player = Player(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2)
     field = AsteroidField()
     apply_to_field(field, difficulty)
+    reset_holiday()
     return player
 
 
@@ -179,11 +189,21 @@ def _foreground_event(event) -> bool:
     return any(event.type == getattr(pygame, name) for name in names if hasattr(pygame, name))
 
 
-def _spawn_explosion(explosions, pos):
+def _spawn_explosion(explosions, pos, radius=16):
     explosions.append({"pos": pygame.Vector2(pos), "life": 0.35, "max": 0.35, "radius": 16})
+    from holiday_event import is_enabled, spawn_ice_shatter
+
+    if is_enabled():
+        spawn_ice_shatter(pos, radius)
 
 
 def _draw_explosions(surface, explosions):
+    from holiday_event import draw_ice_shatter, is_enabled
+
+    # Holiday rocks shatter into ice. The ship still uses its own explosion sound.
+    if is_enabled():
+        draw_ice_shatter(surface)
+        return
     for exp in explosions:
         # Life counts down, so the ring grows as the burst fades. No full-screen veil.
         grown = exp["radius"] * (1.4 + (1.0 - exp["life"] / exp["max"]))
@@ -253,7 +273,7 @@ def apply_beam(player, asteroids, explosions, score):
         score += asteroid.score(ASTEROID_MIN_RADIUS)
         play("asteroid")
         log_event("asteroid_beam")
-        _spawn_explosion(explosions, asteroid.position)
+        _spawn_explosion(explosions, asteroid.position, asteroid.radius)
         asteroid.kill()
     return score
 
@@ -416,6 +436,9 @@ def main():
             for exp in explosions:
                 exp["life"] -= dt
             explosions[:] = [exp for exp in explosions if exp["life"] > 0]
+            from holiday_event import update_ice_shatter
+
+            update_ice_shatter(dt)
 
         if state == MENU:
             if not escaped:
@@ -438,7 +461,11 @@ def main():
                     options_from_pause = False
                     state = OPTIONS
             if state == MENU:
+                update_holiday_play(dt)
+                update_holiday_ui(dt, menu_button_rects(menu))
+                draw_holiday_play(game_surface)
                 menu.draw(game_surface)
+                draw_holiday_ui(game_surface)
 
         elif state == OPTIONS:
             if not escaped:
@@ -454,7 +481,11 @@ def main():
                     else:
                         state = MENU
             if state == OPTIONS:
+                update_holiday_play(dt)
+                update_holiday_ui(dt, options_button_rects(options))
+                draw_holiday_play(game_surface)
                 options.draw(game_surface)
+                draw_holiday_ui(game_surface)
 
         elif state == SCORES:
             if not escaped:
@@ -464,6 +495,8 @@ def main():
                     elif event.type in (pygame.MOUSEBUTTONDOWN, pygame.FINGERDOWN):
                         state = MENU
             if state == SCORES:
+                update_holiday_play(dt)
+                draw_holiday_play(game_surface)
                 menu.draw_scores(game_surface)
 
         elif state == PLAYING:
@@ -555,7 +588,7 @@ def main():
                     for shot in list(shots):
                         if asteroid.collides_with(shot):
                             score = _award_split(asteroid, score)
-                            _spawn_explosion(explosions, asteroid.position)
+                            _spawn_explosion(explosions, asteroid.position, asteroid.radius)
                             if menu.screen_shake:
                                 shake_left = 0.12
                             shot.kill()
@@ -591,6 +624,9 @@ def main():
                     for obj in drawable:
                         obj.draw(game_surface)
                     _draw_explosions(game_surface, explosions)
+                    # Snow sits over the rocks and under the HUD, so scores stay crisp.
+                    update_holiday_play(sim_dt, asteroids)
+                    draw_holiday_play(game_surface)
                     if shake_left > 0 and menu.screen_shake and not paused:
                         shake_left = max(0.0, shake_left - dt)
                         ox = random.randint(-5, 5)
@@ -617,6 +653,9 @@ def main():
                         frozen_frame = game_surface.copy()
                 if paused and state == PLAYING:
                     pause_menu.draw(game_surface)
+                    # Pause-menu flakes keep drifting even though the round is frozen.
+                    update_holiday_ui(dt, pause_ui_rects(pause_menu))
+                    draw_holiday_ui(game_surface)
             stats["score"] = score
             stats["max_shots"] = max(stats["max_shots"], len(shots))
             stats["max_asteroids"] = max(stats["max_asteroids"], len(asteroids))
@@ -658,7 +697,11 @@ def main():
                     stop_beam()
                     state = MENU
             if state == GAME_OVER:
+                update_holiday_play(dt)
+                update_holiday_ui(dt, game_over_button_rects(game_over))
+                draw_holiday_play(game_surface)
                 game_over.draw(game_surface)
+                draw_holiday_ui(game_surface)
 
         scaler.present(screen, game_surface)
         if frame == 3:
