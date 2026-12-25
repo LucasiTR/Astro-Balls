@@ -18,6 +18,7 @@ from holiday_event import (
     COLOR_SNOW,
     HOLIDAY_EVENT_ENABLED,
     MAX_PLAY_FLAKES,
+    asteroid_frost_marks,
     asteroid_icicles,
     burst_from_rock,
     is_enabled,
@@ -246,6 +247,44 @@ class HolidayLookTests(unittest.TestCase):
             [(round(item["length"], 4), round(item["width"], 4)) for item in first],
             [(round(item["length"], 4), round(item["width"], 4)) for item in again],
         )
+
+    def test_organic_frost_marks_are_stable_and_stay_inside_the_rock(self):
+        rock = Asteroid(220, 190, ASTEROID_MIN_RADIUS * 3)
+        first = asteroid_frost_marks(rock)
+        rock.position += pygame.Vector2(36, 14)
+        moved = asteroid_frost_marks(rock)
+        self.assertEqual(first["sheen_side"], moved["sheen_side"])
+        self.assertEqual(len(first["blobs"]), len(moved["blobs"]))
+        self.assertGreaterEqual(len(first["blobs"]), 5)
+        self.assertGreaterEqual(len(first["glints"]), 2)
+        for before, after in zip(first["blobs"], moved["blobs"]):
+            self.assertAlmostEqual(before["dx"], after["dx"])
+            self.assertAlmostEqual(before["rx"], after["rx"])
+            reach = (before["dx"] ** 2 + before["dy"] ** 2) ** 0.5 + max(before["rx"], before["ry"])
+            self.assertLess(reach, rock.radius + 1)
+        again = asteroid_frost_marks(Asteroid(220, 190, ASTEROID_MIN_RADIUS * 3))
+        self.assertEqual(first["sheen_side"], again["sheen_side"])
+        self.assertEqual(
+            [round(blob["rx"], 4) for blob in first["blobs"]],
+            [round(blob["rx"], 4) for blob in again["blobs"]],
+        )
+
+    def test_frosted_rock_interior_has_soft_frost_without_facet_lines(self):
+        rock = Asteroid(120, 120, ASTEROID_MIN_RADIUS * 3)
+        surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
+        surface.fill((4, 6, 16))
+        rock.draw(surface)
+        self.assertTrue(_has_frost_inside(surface, rock))
+        # The old ice cracks were hard COLOR_ICE_EDGE strokes. Organic frost stays softer.
+        hard_edge = 0
+        cx, cy, radius = 120, 120, int(rock.radius)
+        for dx in range(-radius + 8, radius - 7):
+            for dy in range(-radius + 8, radius - 7):
+                if dx * dx + dy * dy > (radius - 8) ** 2:
+                    continue
+                if surface.get_at((cx + dx, cy + dy))[:3] == (170, 214, 236):
+                    hard_edge += 1
+        self.assertLess(hard_edge, 8)
 
     def test_icicles_do_not_change_collision_radius(self):
         left = Asteroid(0, 0, 20)

@@ -30,6 +30,9 @@ COLOR_ICE_EDGE = (170, 214, 236)
 COLOR_ICE_CORE = (168, 214, 236)
 COLOR_ICE_HIGHLIGHT = (248, 252, 255)
 COLOR_ICE_WASH = (150, 206, 230, 58)
+COLOR_ICE_SHEEN = (198, 228, 242, 62)
+COLOR_ICE_MOTTLE = (176, 216, 234, 48)
+COLOR_ICE_GLAZE = (226, 242, 250, 70)
 # Quiet holiday accents. Used as thin trims, never as button fills.
 COLOR_HOLLY = (46, 122, 78)
 COLOR_BERRY = (176, 48, 62)
@@ -360,13 +363,51 @@ def asteroid_icicles(asteroid):
     return icicles
 
 
+def asteroid_frost_marks(asteroid):
+    """Organic frost patches for one rock. Seeded from spawn, so they do not flicker."""
+    rng = random.Random(getattr(asteroid, "ice_seed", 1) ^ 0x9E3779B9)
+    radius = float(asteroid.radius)
+    sheen_side = -1 if rng.random() < 0.5 else 1
+    marks = {
+        "sheen_side": sheen_side,
+        "sheen_shift": rng.uniform(0.18, 0.32),
+        "blobs": [],
+        "glints": [],
+    }
+    blob_count = 5 if radius < 30 else 8
+    for _ in range(blob_count):
+        # Cluster toward the sheen side so the frost hugs one face of the rock.
+        angle = rng.uniform(-0.9, 0.9) if sheen_side > 0 else rng.uniform(math.pi - 0.9, math.pi + 0.9)
+        dist = radius * rng.uniform(0.10, 0.48)
+        marks["blobs"].append(
+            {
+                "dx": math.cos(angle) * dist + sheen_side * radius * 0.08,
+                "dy": math.sin(angle) * dist * 0.85,
+                "rx": radius * rng.uniform(0.10, 0.22),
+                "ry": radius * rng.uniform(0.08, 0.18),
+                "tilt": rng.uniform(0.0, 180.0),
+            }
+        )
+    glint_count = 2 if radius < 30 else 3
+    for _ in range(glint_count):
+        marks["glints"].append(
+            {
+                "dx": rng.uniform(-0.28, 0.18) * radius,
+                "dy": rng.uniform(-0.42, -0.08) * radius,
+                "span": radius * rng.uniform(0.22, 0.38),
+                "start": rng.uniform(0.6, 1.4),
+                "sweep": rng.uniform(0.7, 1.2),
+            }
+        )
+    return marks
+
+
 def draw_frosted_asteroid(surface, asteroid) -> None:
-    """Ice crust, facets, and hanging icicles. Radius and hit circle stay the same."""
+    """Ice crust, organic frost, and hanging icicles. Radius and hit circle stay the same."""
     color = asteroid.color()
     cx = float(asteroid.position.x)
     cy = float(asteroid.position.y)
     radius = float(asteroid.radius)
-    rng = random.Random(getattr(asteroid, "ice_seed", 1) ^ 0x9E3779B9)
 
     # Faint ice wash inside the original circle. The starfield still shows through.
     wash_r = max(4, int(radius) - 1)
@@ -374,23 +415,14 @@ def draw_frosted_asteroid(surface, asteroid) -> None:
     pygame.draw.circle(wash, COLOR_ICE_WASH, (wash_r + 1, wash_r + 1), wash_r)
     surface.blit(wash, (int(cx) - wash_r - 1, int(cy) - wash_r - 1))
 
+    _draw_organic_ice(surface, asteroid)
+
     # Original outline keeps the rock's size color. Ice crust sits just inside it.
     pygame.draw.circle(surface, color, asteroid.position, radius, LINE_WIDTH)
     inner = max(3, int(radius) - 3)
     pygame.draw.circle(surface, COLOR_FROST, asteroid.position, inner, 2)
     crust = max(3, int(radius) - 6)
     pygame.draw.circle(surface, COLOR_ICE_CORE, asteroid.position, crust, 1)
-
-    # Facet chords. Short ice cracks, not a filled gem.
-    facets = 3 if radius < 30 else 5
-    for _ in range(facets):
-        a1 = rng.uniform(0.0, math.tau)
-        a2 = a1 + rng.uniform(0.7, 1.6)
-        r1 = radius * rng.uniform(0.28, 0.72)
-        r2 = radius * rng.uniform(0.28, 0.72)
-        p1 = (cx + math.cos(a1) * r1, cy + math.sin(a1) * r1)
-        p2 = (cx + math.cos(a2) * r2, cy + math.sin(a2) * r2)
-        pygame.draw.line(surface, COLOR_ICE_EDGE, p1, p2, 1)
 
     # Snow cap and a bright highlight on the upper-left, as if lit from above.
     cap = pygame.Rect(int(cx - radius + 2), int(cy - radius + 2), int((radius - 2) * 2), int((radius - 2) * 2))
@@ -412,6 +444,69 @@ def draw_frosted_asteroid(surface, asteroid) -> None:
 
     for icicle in asteroid_icicles(asteroid):
         _draw_icicle(surface, icicle)
+
+
+def _draw_organic_ice(surface, asteroid) -> None:
+    """Soft frost sheen, mottled glaze, and curved glints. No straight interior lines."""
+    radius = float(asteroid.radius)
+    if radius < 6:
+        return
+    marks = asteroid_frost_marks(asteroid)
+    size = int(radius * 2) + 6
+    ice = pygame.Surface((size, size), pygame.SRCALPHA)
+    center = size // 2
+
+    # Soft frost hugging one side. Overlapping circles read as ice, not a cut oval.
+    side = marks["sheen_side"]
+    for step, scale in ((0.22, 0.42), (0.34, 0.30), (0.18, 0.24)):
+        puff = max(3, int(radius * scale))
+        pygame.draw.circle(
+            ice,
+            COLOR_ICE_SHEEN,
+            (center + int(side * radius * (marks["sheen_shift"] + step * 0.15)), center + int((step - 0.22) * radius)),
+            puff,
+        )
+
+    for blob in marks["blobs"]:
+        rx = max(2, int(blob["rx"]))
+        ry = max(2, int(blob["ry"]))
+        patch = pygame.Surface((rx * 2 + 2, ry * 2 + 2), pygame.SRCALPHA)
+        pygame.draw.ellipse(patch, COLOR_ICE_MOTTLE, patch.get_rect())
+        # A second smaller puff keeps the edge from looking like a perfect stamp.
+        pygame.draw.circle(
+            patch,
+            COLOR_ICE_GLAZE,
+            (rx + 1 + rx // 4, ry + 1 - ry // 5),
+            max(1, min(rx, ry) // 2),
+        )
+        if abs(blob["tilt"]) > 1:
+            patch = pygame.transform.rotate(patch, blob["tilt"])
+        ice.blit(
+            patch,
+            (
+                int(center + blob["dx"] - patch.get_width() / 2),
+                int(center + blob["dy"] - patch.get_height() / 2),
+            ),
+        )
+
+    for glint in marks["glints"]:
+        span = max(4, int(glint["span"]))
+        box = pygame.Rect(
+            int(center + glint["dx"] - span / 2),
+            int(center + glint["dy"] - span / 3),
+            span,
+            max(3, span // 2),
+        )
+        pygame.draw.arc(ice, COLOR_ICE_GLAZE, box, glint["start"], glint["start"] + glint["sweep"], 2)
+
+    # Soft snow-crust along the inner rim, thicker toward the top.
+    rim = pygame.Rect(3, 3, size - 6, size - 6)
+    pygame.draw.arc(ice, (236, 246, 255, 80), rim, math.radians(20), math.radians(160), 3)
+
+    mask = pygame.Surface((size, size), pygame.SRCALPHA)
+    pygame.draw.circle(mask, (255, 255, 255, 255), (center, center), max(3, int(radius) - 2))
+    ice.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+    surface.blit(ice, (int(asteroid.position.x) - center, int(asteroid.position.y) - center))
 
 
 def _draw_icicle(surface, icicle) -> None:
