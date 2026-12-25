@@ -42,6 +42,8 @@ from pause_menu import PauseMenu, pause_button_rect, pause_menu_rects
 from viewport import fit_rect
 from widgets import draw_glow_button
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
 
 def setUpModule():
     pygame.init()
@@ -212,6 +214,50 @@ class HolidaySnowTests(unittest.TestCase):
         self.assertEqual(play_flake_count(), 0)
         update_play(1 / 60)
         self.assertEqual(play_flake_count(), 0)
+
+
+class HolidayAudioTests(unittest.TestCase):
+    def setUp(self):
+        import audio
+
+        self.audio = audio
+        audio.init()
+        set_enabled(True)
+        audio.set_output(1.0, False)
+
+    def tearDown(self):
+        set_enabled(None)
+        self.audio.set_output(1.0, False)
+
+    def test_holiday_pause_cues_use_sleigh_bells(self):
+        audio = self.audio
+        for name in ("sleigh_bells", "sleigh_bells_2", "sleigh_bells_3"):
+            self.assertIn(name, audio._sounds)
+        heard = [audio.cue_name(cue) for cue in ("pause_open", "pause_move", "pause_select", "pause_close")]
+        self.assertTrue(all(name.startswith("sleigh_bells") for name in heard))
+        self.assertGreaterEqual(len(set(heard)), 2)
+        length = audio._sounds["sleigh_bells"].get_length()
+        self.assertGreaterEqual(length, 0.25)
+        self.assertLessEqual(length, 0.45)
+        self.assertTrue(os.path.exists(os.path.join(ROOT, "assets", "sounds", "SleighBells.wav")))
+
+    def test_sleigh_bells_follow_volume_and_mute(self):
+        audio = self.audio
+        audio.set_output(0.35, False)
+        self.assertAlmostEqual(audio._sounds["sleigh_bells"].get_volume(), 0.35, delta=0.02)
+        audio.set_output(1.0, True)
+        self.assertEqual(audio._sounds["sleigh_bells"].get_volume(), 0.0)
+        self.assertEqual(audio._sounds["sleigh_bells_2"].get_volume(), 0.0)
+        audio.play("pause_select")
+
+    def test_holiday_off_keeps_the_original_pause_cues(self):
+        set_enabled(False)
+        audio = self.audio
+        self.assertEqual(audio.cue_name("pause_open"), "pause_open")
+        self.assertEqual(audio.cue_name("pause_close"), "pause_close")
+        self.assertEqual(audio.cue_name("pause_move"), "pause_move")
+        self.assertEqual(audio.cue_name("pause_select"), "pause_select")
+        self.assertEqual(audio.cue_name("ui_tap"), "ui_tap")
 
 
 class HolidayLookTests(unittest.TestCase):

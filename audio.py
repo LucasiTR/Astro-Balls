@@ -24,6 +24,15 @@ PAUSE_CLOSE = {"freqs": (520.0, 980.0), "seconds": 0.072, "square": 0.16, "peak"
 PAUSE_MOVE = {"freq": 1180.0, "seconds": 0.026, "square": 0.28, "peak": 0.11, "overtone": 0.0}
 PAUSE_SELECT = {"freq": 760.0, "seconds": 0.048, "square": 0.12, "peak": 0.15, "overtone": 0.35}
 
+# Holiday pause cues. One short toss of sleigh bells, not a looping jingle.
+PAUSE_CUES = ("pause_open", "pause_close", "pause_move", "pause_select")
+SLEIGH_BELLS = (
+    ("sleigh_bells", "SleighBells.wav"),
+    ("sleigh_bells_2", "SleighBells2.wav"),
+    ("sleigh_bells_3", "SleighBells3.wav"),
+)
+_sleigh_index = 0
+
 
 def asset_path(*parts: str) -> str:
     """Path to a file shipped next to the game, independent of the working directory."""
@@ -52,6 +61,7 @@ def init() -> None:
             continue
     _reserve_beam_channel()
     _load_ui_blips()
+    _load_sleigh_bells()
 
 
 def _reserve_beam_channel():
@@ -114,6 +124,104 @@ def _store_sound(name, raw) -> None:
         return
 
 
+def synthesize_sleigh_toss(variant=0, sample_rate=44100, seconds=0.36, peak=0.22):
+    """One short sleigh-bell toss. Layered inharmonic partials, no numpy.
+
+    Used only if the shipped wav is missing. The wav files are the normal path
+    so Android does not synthesize this on every launch.
+    """
+    variants = (
+        (
+            (0.000, 2140.0, 0.085, 1.00),
+            (0.028, 2480.0, 0.078, 0.86),
+            (0.055, 1920.0, 0.092, 0.78),
+            (0.086, 2760.0, 0.070, 0.70),
+        ),
+        (
+            (0.000, 2280.0, 0.080, 1.00),
+            (0.024, 1960.0, 0.090, 0.82),
+            (0.051, 2620.0, 0.074, 0.76),
+            (0.079, 2380.0, 0.082, 0.68),
+            (0.108, 3010.0, 0.062, 0.52),
+        ),
+        (
+            (0.000, 2010.0, 0.088, 0.96),
+            (0.031, 2550.0, 0.076, 0.88),
+            (0.060, 2230.0, 0.084, 0.74),
+            (0.094, 2890.0, 0.066, 0.64),
+        ),
+    )
+    strikes = variants[variant % len(variants)]
+    frames = max(1, int(sample_rate * seconds))
+    raw = []
+    peak_seen = 1e-6
+    for i in range(frames):
+        t = i / sample_rate
+        sample = 0.0
+        for start, freq, decay, amp in strikes:
+            if t < start:
+                continue
+            dt = t - start
+            env = math.exp(-dt / decay) * min(1.0, dt / 0.0011)
+            partials = (
+                (1.00, 1.00),
+                (2.41, 0.62),
+                (3.78, 0.34),
+                (5.19, 0.20),
+                (6.87, 0.11),
+                (8.40, 0.06),
+            )
+            tone = 0.0
+            for ratio, weight in partials:
+                inst = freq * ratio * (1.0 - 0.012 * min(dt, 0.08))
+                tone += weight * math.sin(2.0 * math.pi * inst * dt)
+            click = 0.18 * math.exp(-dt / 0.006) * math.sin(2.0 * math.pi * (freq * 2.7) * dt)
+            sample += amp * env * (tone + click)
+        if t > seconds - 0.04:
+            sample *= max(0.0, (seconds - t) / 0.04)
+        raw.append(sample)
+        peak_seen = max(peak_seen, abs(sample))
+    scale = peak / peak_seen
+    samples = array.array("h")
+    for value in raw:
+        packed = int(max(-32767, min(32767, value * scale * 32767)))
+        samples.append(packed)
+        samples.append(packed)
+    return samples.tobytes(), frames / sample_rate
+
+
+def _load_sleigh_bells():
+    """Load the holiday tosses. A missing file falls back to one synth pass."""
+    for index, (name, filename) in enumerate(SLEIGH_BELLS):
+        path = asset_path("assets", "sounds", filename)
+        try:
+            _sounds[name] = pygame.mixer.Sound(path)
+            continue
+        except (pygame.error, FileNotFoundError, OSError):
+            pass
+        raw, _length = synthesize_sleigh_toss(index)
+        _store_sound(name, raw)
+
+
+def cue_name(name: str) -> str:
+    """Holiday pause uses sleigh bells. The original cue stays when the theme is off."""
+    if name not in PAUSE_CUES:
+        return name
+    try:
+        from holiday_event import is_enabled
+    except ImportError:
+        return name
+    if not is_enabled():
+        return name
+    variants = [key for key, _filename in SLEIGH_BELLS if key in _sounds]
+    if not variants:
+        return name
+    global _sleigh_index
+    chosen = variants[_sleigh_index % len(variants)]
+    _sleigh_index += 1
+    return chosen
+
+
 def _load_ui_blips():
     rate, fmt, channels = pygame.mixer.get_init()
     if fmt != -16 or channels != 2 or rate <= 0:
@@ -131,7 +239,7 @@ def _load_ui_blips():
 
 
 def play(name: str) -> None:
-    sound = _sounds.get(name)
+    sound = _sounds.get(cue_name(name))
     if sound is not None:
         try:
             sound.play()
