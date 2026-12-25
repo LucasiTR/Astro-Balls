@@ -59,11 +59,23 @@ UI_FLAKE_LIFE = (0.85, 1.6)
 MAX_PLAY_FLAKES = 168
 MAX_UI_FLAKES = 48
 
+# Cached holiday sprites. A handful of ice variants per rock size keeps the
+# look varied without rebuilding frost, icicles, or snowflakes every frame.
+ICE_VARIANTS = 8
+MAX_ASTEROID_SPRITES = 72
+MAX_FLAKE_SPRITES = 48
+
 # Runtime override used by tests. None means "follow the flag and env".
 _runtime_enabled = None
 
 _play_snow = None
 _ui_snow = None
+_asteroid_cache = {}
+_asteroid_cache_order = []
+_flake_cache = {}
+_flake_cache_order = []
+_pause_panel_cache = {}
+_pause_chip_cache = {}
 
 
 def is_enabled() -> bool:
@@ -115,6 +127,47 @@ def ui_flake_count() -> int:
     return len(ui_snow().flakes)
 
 
+def asteroid_cache_size() -> int:
+    return len(_asteroid_cache)
+
+
+def flake_cache_size() -> int:
+    return len(_flake_cache)
+
+
+def clear_sprite_caches() -> None:
+    """Drop cached holiday sprites. Tests use this to start from a known cache."""
+    _asteroid_cache.clear()
+    _asteroid_cache_order.clear()
+    _flake_cache.clear()
+    _flake_cache_order.clear()
+    _pause_panel_cache.clear()
+    _pause_chip_cache.clear()
+
+
+def _display_ready() -> bool:
+    return bool(pygame.display.get_init() and pygame.display.get_surface() is not None)
+
+
+def _prepare_sprite(surface):
+    """Convert once a display exists so Android blits stay cheap."""
+    if not _display_ready():
+        return surface
+    try:
+        return surface.convert_alpha()
+    except pygame.error:
+        return surface
+
+
+def _remember(cache, order, key, value, cap):
+    cache[key] = value
+    order.append(key)
+    while len(order) > cap:
+        old = order.pop(0)
+        cache.pop(old, None)
+    return value
+
+
 class SnowField:
     """Fine flakes. Ambient snow falls across the sky. Other flakes spawn from rocks or UI."""
 
@@ -123,9 +176,11 @@ class SnowField:
         self.cap = cap
         self.rng = random.Random(seed)
         self.flakes = []
+        self.ambient_count = 0
 
     def clear(self):
         self.flakes.clear()
+        self.ambient_count = 0
 
     def update(self, dt, rocks=(), ui_rects=()):
         if dt <= 0:
@@ -138,6 +193,8 @@ class SnowField:
         for rect in ui_rects:
             self._shed_from_rect(rect, dt)
         if len(self.flakes) > self.cap:
+            dropped = self.flakes[: len(self.flakes) - self.cap]
+            self.ambient_count -= sum(1 for flake in dropped if flake.get("kind") == "ambient")
             self.flakes = self.flakes[-self.cap :]
 
     def burst(self, position, radius, count=SPLIT_BURST_COUNT):
@@ -162,42 +219,46 @@ class SnowField:
             )
 
     def draw(self, surface):
+        blit = surface.blit
         for flake in self.flakes:
-            fade = max(0.35, flake["life"] / flake["max"])
-            rock_flake = flake.get("kind") == "rock"
+            fade = flake["life"] / flake["max"]
+            rock_flake = flake["kind"] == "rock"
             if rock_flake:
-                color = COLOR_ICE_HIGHLIGHT if fade > 0.45 else COLOR_SNOW
+                bright = fade > 0.45
             else:
-                color = COLOR_SNOW if flake["size"] > 1 else COLOR_SNOW_SOFT
-                if fade < 0.55:
-                    color = COLOR_FROST_DIM
-            _draw_flake(surface, flake, color, rock_flake)
+                bright = flake["size"] > 1 and fade >= 0.55
+            sprite, anchor = _flake_sprite(flake["size"], rock_flake, bright, fade < 0.55 and not rock_flake)
+            blit(sprite, (int(flake["x"]) - anchor, int(flake["y"]) - anchor))
 
     def _step(self, dt):
-        alive = []
-        for flake in self.flakes:
+        flakes = self.flakes
+        write = 0
+        drift = AMBIENT_DRIFT
+        height_limit = SCREEN_HEIGHT + 6
+        width = SCREEN_WIDTH
+        for flake in flakes:
             flake["phase"] += dt * flake["sway"]
-            flake["x"] += (flake["vx"] + math.sin(flake["phase"]) * AMBIENT_DRIFT) * dt
+            flake["x"] += (flake["vx"] + math.sin(flake["phase"]) * drift) * dt
             flake["y"] += flake["vy"] * dt
             flake["life"] -= dt
-            if flake["life"] <= 0:
-                continue
-            if flake["y"] > SCREEN_HEIGHT + 6:
+            if flake["life"] <= 0 or flake["y"] > height_limit:
+                if flake["kind"] == "ambient":
+                    self.ambient_count -= 1
                 continue
             if flake["x"] < -8:
-                flake["x"] += SCREEN_WIDTH + 16
-            elif flake["x"] > SCREEN_WIDTH + 8:
-                flake["x"] -= SCREEN_WIDTH + 16
-            alive.append(flake)
-        self.flakes = alive
+                flake["x"] += width + 16
+            elif flake["x"] > width + 8:
+                flake["x"] -= width + 16
+            flakes[write] = flake
+            write += 1
+        del flakes[write:]
 
     def _keep_ambient(self):
         # Rock trails should not eat the ambient snowfall budget.
-        ambient = sum(1 for flake in self.flakes if flake.get("kind") == "ambient")
-        while ambient < AMBIENT_SNOW_COUNT and len(self.flakes) < self.cap:
-            spawn_top = ambient > 0
+        while self.ambient_count < AMBIENT_SNOW_COUNT and len(self.flakes) < self.cap:
+            spawn_top = self.ambient_count > 0
             self.flakes.append(self._ambient_flake(spawn_top=spawn_top))
-            ambient += 1
+            self.ambient_count += 1
 
     def _ambient_flake(self, spawn_top=True):
         y = self.rng.uniform(-8.0, 4.0) if spawn_top else self.rng.uniform(0.0, SCREEN_HEIGHT)
@@ -283,16 +344,31 @@ def _flake(x, y, vx, vy, life, size, rng, kind="ambient"):
     }
 
 
-def _draw_flake(surface, flake, color, crystalline=False):
-    """A soft white speck. Rock flakes get a tiny crystal so they read in motion."""
-    x = int(flake["x"])
-    y = int(flake["y"])
-    size = max(1, int(flake["size"]))
-    pygame.draw.circle(surface, color, (x, y), size)
-    if crystalline and size >= 2:
-        arm = size + 1
-        pygame.draw.line(surface, COLOR_ICE_HIGHLIGHT, (x - arm, y), (x + arm, y), 1)
-        pygame.draw.line(surface, COLOR_ICE_HIGHLIGHT, (x, y - arm), (x, y + arm), 1)
+def _flake_sprite(size, crystalline, bright, dim=False):
+    """A small cached snowflake. Rock flakes keep the crystal arms."""
+    size = max(1, int(size))
+    key = (size, bool(crystalline), bool(bright), bool(dim))
+    cached = _flake_cache.get(key)
+    if cached is not None:
+        return cached
+    if crystalline:
+        color = COLOR_ICE_HIGHLIGHT if bright else COLOR_SNOW
+    elif dim:
+        color = COLOR_FROST_DIM
+    elif bright:
+        color = COLOR_SNOW
+    else:
+        color = COLOR_SNOW_SOFT
+    arm = size + 1 if crystalline and size >= 2 else 0
+    extent = size + arm + 1
+    sprite = pygame.Surface((extent * 2 + 1, extent * 2 + 1), pygame.SRCALPHA)
+    center = extent
+    pygame.draw.circle(sprite, color, (center, center), size)
+    if arm:
+        pygame.draw.line(sprite, COLOR_ICE_HIGHLIGHT, (center - arm, center), (center + arm, center), 1)
+        pygame.draw.line(sprite, COLOR_ICE_HIGHLIGHT, (center, center - arm), (center, center + arm), 1)
+    packed = (_prepare_sprite(sprite), center)
+    return _remember(_flake_cache, _flake_cache_order, key, packed, MAX_FLAKE_SPRITES)
 
 
 def update_play(dt, rocks=()):
@@ -402,8 +478,61 @@ def asteroid_frost_marks(asteroid):
     return marks
 
 
+def ice_variant(asteroid) -> int:
+    """Pick one of a few cached ice looks from the rock's stable seed.
+
+    The spawn seed is built from round coordinates, so mix the bits before
+    taking the variant. A plain modulo left every rock on variant 0.
+    """
+    seed = int(getattr(asteroid, "ice_seed", 1)) & 0xFFFFFFFF
+    mixed = seed ^ (seed >> 11) ^ (seed >> 19)
+    return mixed % ICE_VARIANTS
+
+
+class _IceStamp:
+    """Stand-in rock used only while a holiday sprite is being painted."""
+
+    def __init__(self, x, y, radius, color, seed):
+        self.position = pygame.Vector2(x, y)
+        self.radius = radius
+        self.ice_seed = seed
+        self._color = color
+
+    def color(self):
+        return self._color
+
+
+def asteroid_sprite(radius, color, variant):
+    """Cached holiday rock. One blit per asteroid after the first paint."""
+    radius_key = int(round(radius))
+    color_key = tuple(color)
+    variant_key = int(variant) % ICE_VARIANTS
+    key = (radius_key, color_key, variant_key)
+    cached = _asteroid_cache.get(key)
+    if cached is not None:
+        return cached
+    hang = int(radius_key * 0.50) + 8
+    pad = 6
+    width = radius_key * 2 + pad * 2
+    height = radius_key * 2 + pad + hang
+    sprite = pygame.Surface((width, height), pygame.SRCALPHA)
+    stamp = _IceStamp(radius_key + pad, radius_key + pad, radius_key, color_key, variant_key + 17)
+    _paint_frosted_asteroid(sprite, stamp)
+    packed = (_prepare_sprite(sprite), (radius_key + pad, radius_key + pad))
+    return _remember(_asteroid_cache, _asteroid_cache_order, key, packed, MAX_ASTEROID_SPRITES)
+
+
 def draw_frosted_asteroid(surface, asteroid) -> None:
-    """Ice crust, organic frost, and hanging icicles. Radius and hit circle stay the same."""
+    """Blit the cached ice sprite. Radius and hit circle stay the same."""
+    sprite, anchor = asteroid_sprite(asteroid.radius, asteroid.color(), ice_variant(asteroid))
+    surface.blit(
+        sprite,
+        (int(asteroid.position.x) - anchor[0], int(asteroid.position.y) - anchor[1]),
+    )
+
+
+def _paint_frosted_asteroid(surface, asteroid) -> None:
+    """Ice crust, organic frost, and hanging icicles. Used to build the cache."""
     color = asteroid.color()
     cx = float(asteroid.position.x)
     cy = float(asteroid.position.y)
@@ -560,14 +689,21 @@ def decorate_pause_chip(surface, rect) -> None:
     """Snow cap on the HUD Pause chip. The bars and the word stay readable."""
     if not is_enabled():
         return
-    pygame.draw.rect(
-        surface,
-        COLOR_FROST,
-        pygame.Rect(rect.x + 6, rect.y + 2, rect.w - 12, 3),
-        border_radius=2,
-    )
-    pygame.draw.circle(surface, COLOR_SNOW, (rect.x + 10, rect.y + 6), 1)
-    pygame.draw.circle(surface, COLOR_SNOW, (rect.right - 11, rect.y + 6), 1)
+    key = (rect.w, rect.h)
+    sprite = _pause_chip_cache.get(key)
+    if sprite is None:
+        sprite = pygame.Surface((rect.w, rect.h), pygame.SRCALPHA)
+        pygame.draw.rect(
+            sprite,
+            COLOR_FROST,
+            pygame.Rect(6, 2, rect.w - 12, 3),
+            border_radius=2,
+        )
+        pygame.draw.circle(sprite, COLOR_SNOW, (10, 6), 1)
+        pygame.draw.circle(sprite, COLOR_SNOW, (rect.w - 11, 6), 1)
+        sprite = _prepare_sprite(sprite)
+        _pause_chip_cache[key] = sprite
+    surface.blit(sprite, rect.topleft)
 
 
 def decorate_pause_panel(surface, button_rects) -> None:
@@ -580,20 +716,25 @@ def decorate_pause_panel(surface, button_rects) -> None:
     top = 96
     bottom = max(rect.bottom for rect in rects) + 28
     panel = pygame.Rect(left, top, right - left, bottom - top)
-    plate = pygame.Surface((panel.w, panel.h), pygame.SRCALPHA)
-    pygame.draw.rect(plate, (12, 22, 40, 92), plate.get_rect(), border_radius=18)
-    pygame.draw.rect(plate, (*COLOR_ICE_EDGE, 140), plate.get_rect(), 2, border_radius=18)
-    # Frost along the top lip of the plate.
-    pygame.draw.rect(plate, (*COLOR_FROST, 170), pygame.Rect(16, 4, panel.w - 32, 4), border_radius=2)
+    key = (panel.w, panel.h)
+    plate = _pause_panel_cache.get(key)
+    if plate is None:
+        plate = pygame.Surface((panel.w, panel.h), pygame.SRCALPHA)
+        pygame.draw.rect(plate, (12, 22, 40, 92), plate.get_rect(), border_radius=18)
+        pygame.draw.rect(plate, (*COLOR_ICE_EDGE, 140), plate.get_rect(), 2, border_radius=18)
+        # Frost along the top lip of the plate.
+        pygame.draw.rect(plate, (*COLOR_FROST, 170), pygame.Rect(16, 4, panel.w - 32, 4), border_radius=2)
+        # Warm pin lights at the panel corners. Small, so the pause words stay first.
+        for pos in (
+            (14, 14),
+            (panel.w - 14, 14),
+            (14, panel.h - 14),
+            (panel.w - 14, panel.h - 14),
+        ):
+            pygame.draw.circle(plate, COLOR_WARM_LIGHT, pos, 2)
+        plate = _prepare_sprite(plate)
+        _pause_panel_cache[key] = plate
     surface.blit(plate, panel.topleft)
-    # Warm pin lights at the panel corners. Small, so the pause words stay first.
-    for pos in (
-        (panel.left + 14, panel.top + 14),
-        (panel.right - 14, panel.top + 14),
-        (panel.left + 14, panel.bottom - 14),
-        (panel.right - 14, panel.bottom - 14),
-    ):
-        pygame.draw.circle(surface, COLOR_WARM_LIGHT, pos, 2)
 
 
 def decorate_heading(surface, center, width=220) -> None:

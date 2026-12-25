@@ -17,10 +17,17 @@ from holiday_event import (
     COLOR_ICE_HIGHLIGHT,
     COLOR_SNOW,
     HOLIDAY_EVENT_ENABLED,
+    ICE_VARIANTS,
+    MAX_ASTEROID_SPRITES,
+    MAX_FLAKE_SPRITES,
     MAX_PLAY_FLAKES,
+    asteroid_cache_size,
     asteroid_frost_marks,
     asteroid_icicles,
+    asteroid_sprite,
     burst_from_rock,
+    clear_sprite_caches,
+    flake_cache_size,
     is_enabled,
     play_flake_count,
     play_snow,
@@ -356,6 +363,38 @@ class HolidayLookTests(unittest.TestCase):
         over.begin(120, False)
         over.draw(surface)
         self.assertEqual(over.menu_rect.width, 520)
+
+    def test_asteroid_and_snowflake_sprites_are_cached_and_bounded(self):
+        clear_sprite_caches()
+        rock = Asteroid(160, 160, ASTEROID_MIN_RADIUS * 3)
+        surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
+        surface.fill((4, 6, 16))
+        rock.draw(surface)
+        first = asteroid_cache_size()
+        self.assertGreaterEqual(first, 1)
+        rock.draw(surface)
+        self.assertEqual(asteroid_cache_size(), first)
+        sprite_a, anchor_a = asteroid_sprite(rock.radius, rock.color(), 0)
+        sprite_b, anchor_b = asteroid_sprite(rock.radius, rock.color(), 0)
+        self.assertIs(sprite_a, sprite_b)
+        self.assertEqual(anchor_a, anchor_b)
+
+        update_play(1 / 60)
+        play_snow().draw(surface)
+        flakes_cached = flake_cache_size()
+        self.assertGreaterEqual(flakes_cached, 1)
+        play_snow().draw(surface)
+        self.assertEqual(flake_cache_size(), flakes_cached)
+
+        # Many seeds still share the small variant set. The cache cannot grow forever.
+        for index in range(40):
+            extra = Asteroid(40 + index, 80, ASTEROID_MIN_RADIUS * (1 + index % 3))
+            extra.ice_seed = 1000 + index
+            extra.draw(surface)
+        self.assertLessEqual(asteroid_cache_size(), MAX_ASTEROID_SPRITES)
+        self.assertLessEqual(asteroid_cache_size(), 3 * ICE_VARIANTS)
+        self.assertGreater(asteroid_cache_size(), 3)
+        self.assertLessEqual(flake_cache_size(), MAX_FLAKE_SPRITES)
 
 
 if __name__ == "__main__":
