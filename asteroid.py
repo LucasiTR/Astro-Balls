@@ -17,6 +17,12 @@ min_radius = ASTEROID_MIN_RADIUS
 class Asteroid(CircleShape):
     def __init__(self, x: float, y: float, radius: float) -> None:
         super().__init__(x, y, radius)
+        # Stable holiday ice pattern. Spawn pose is enough; the rock can drift later.
+        self.ice_seed = (
+            int(round(x * 100)) * 374761393
+            + int(round(y * 100)) * 668265263
+            + int(round(radius * 100)) * 1274126177
+        ) & 0xFFFFFFFF
 
     def update(self, dt: float) -> None:
         self.position += self.velocity * dt

@@ -27,6 +27,9 @@ COLOR_FROST_DIM = (156, 196, 220)
 COLOR_SNOW = (236, 246, 255)
 COLOR_SNOW_SOFT = (196, 220, 236)
 COLOR_ICE_EDGE = (170, 214, 236)
+COLOR_ICE_CORE = (168, 214, 236)
+COLOR_ICE_HIGHLIGHT = (248, 252, 255)
+COLOR_ICE_WASH = (150, 206, 230, 58)
 # Quiet holiday accents. Used as thin trims, never as button fills.
 COLOR_HOLLY = (46, 122, 78)
 COLOR_BERRY = (176, 48, 62)
@@ -38,17 +41,19 @@ AMBIENT_FALL_SPEED = (22.0, 48.0)
 AMBIENT_DRIFT = 10.0
 
 # Frost that flakes off moving rocks. Faster rocks shed a little more.
-ROCK_FLAKE_CHANCE = 0.22
-ROCK_FLAKE_SPEED_SCALE = 280.0
-ROCK_FLAKE_LIFE = (0.7, 1.4)
-SPLIT_BURST_COUNT = 12
+# Rock flakes are larger and brighter than ambient snow so the trail reads in play.
+ROCK_FLAKE_CHANCE = 0.62
+ROCK_FLAKE_SPEED_SCALE = 180.0
+ROCK_FLAKE_LIFE = (1.05, 1.85)
+ROCK_FLAKE_SIZES = (2, 2, 3, 3, 4)
+SPLIT_BURST_COUNT = 16
 
 # Snow that drifts off menu buttons and the pause panel.
 UI_FLAKE_CHANCE = 0.28
 UI_FLAKE_LIFE = (0.85, 1.6)
 
 # Hard cap so a busy board cannot flood a phone with particles.
-MAX_PLAY_FLAKES = 110
+MAX_PLAY_FLAKES = 168
 MAX_UI_FLAKES = 48
 
 # Runtime override used by tests. None means "follow the flag and env".
@@ -147,23 +152,23 @@ class SnowField:
                     math.cos(angle) * speed,
                     math.sin(angle) * speed * 0.45 + self.rng.uniform(12.0, 28.0),
                     self.rng.uniform(*ROCK_FLAKE_LIFE),
-                    self.rng.choice((1, 1, 2)),
+                    self.rng.choice(ROCK_FLAKE_SIZES),
                     self.rng,
+                    kind="rock",
                 )
             )
 
     def draw(self, surface):
         for flake in self.flakes:
-            fade = max(0.25, flake["life"] / flake["max"])
-            color = COLOR_SNOW if flake["size"] > 1 else COLOR_SNOW_SOFT
-            if fade < 0.55:
-                color = COLOR_FROST_DIM
-            pygame.draw.circle(
-                surface,
-                color,
-                (int(flake["x"]), int(flake["y"])),
-                flake["size"],
-            )
+            fade = max(0.35, flake["life"] / flake["max"])
+            rock_flake = flake.get("kind") == "rock"
+            if rock_flake:
+                color = COLOR_ICE_HIGHLIGHT if fade > 0.45 else COLOR_SNOW
+            else:
+                color = COLOR_SNOW if flake["size"] > 1 else COLOR_SNOW_SOFT
+                if fade < 0.55:
+                    color = COLOR_FROST_DIM
+            _draw_flake(surface, flake, color, rock_flake)
 
     def _step(self, dt):
         alive = []
@@ -184,8 +189,12 @@ class SnowField:
         self.flakes = alive
 
     def _keep_ambient(self):
-        while len(self.flakes) < AMBIENT_SNOW_COUNT:
-            self.flakes.append(self._ambient_flake(spawn_top=False))
+        # Rock trails should not eat the ambient snowfall budget.
+        ambient = sum(1 for flake in self.flakes if flake.get("kind") == "ambient")
+        while ambient < AMBIENT_SNOW_COUNT and len(self.flakes) < self.cap:
+            spawn_top = ambient > 0
+            self.flakes.append(self._ambient_flake(spawn_top=spawn_top))
+            ambient += 1
 
     def _ambient_flake(self, spawn_top=True):
         y = self.rng.uniform(-8.0, 4.0) if spawn_top else self.rng.uniform(0.0, SCREEN_HEIGHT)
@@ -197,29 +206,43 @@ class SnowField:
             self.rng.uniform(6.0, 14.0),
             1 if self.rng.random() < 0.78 else 2,
             self.rng,
+            kind="ambient",
         )
 
     def _shed_from_rock(self, rock, dt):
         if len(self.flakes) >= self.cap:
             return
         speed = rock.velocity.length()
-        chance = min(0.42, ROCK_FLAKE_CHANCE + speed / ROCK_FLAKE_SPEED_SCALE) * dt * 60.0
-        if self.rng.random() > chance:
+        # Even a slow drift sheds. Faster rocks drop a second flake more often.
+        chance = min(0.92, ROCK_FLAKE_CHANCE + speed / ROCK_FLAKE_SPEED_SCALE) * dt * 60.0
+        drops = 1
+        if self.rng.random() < chance * 0.45:
+            drops = 2
+        if self.rng.random() > chance and drops == 1:
             return
-        angle = self.rng.uniform(0.0, math.tau)
-        rim = pygame.Vector2(math.cos(angle), math.sin(angle)) * rock.radius
-        drift = rock.velocity * 0.18
-        self.flakes.append(
-            _flake(
-                rock.position.x + rim.x,
-                rock.position.y + rim.y,
-                drift.x + self.rng.uniform(-10.0, 10.0),
-                drift.y + self.rng.uniform(16.0, 36.0),
-                self.rng.uniform(*ROCK_FLAKE_LIFE),
-                2 if self.rng.random() < 0.45 else 1,
-                self.rng,
+        for _ in range(drops):
+            if len(self.flakes) >= self.cap:
+                return
+            # Prefer the underside and the trailing rim so snow reads as falling off.
+            angle = self.rng.uniform(0.15, math.pi - 0.15)
+            if rock.velocity.x > 8:
+                angle = self.rng.uniform(0.4, math.pi + 0.4)
+            elif rock.velocity.x < -8:
+                angle = self.rng.uniform(-0.4, math.pi - 0.4)
+            rim = pygame.Vector2(math.cos(angle), math.sin(angle)) * rock.radius
+            drift = rock.velocity * 0.22
+            self.flakes.append(
+                _flake(
+                    rock.position.x + rim.x,
+                    rock.position.y + rim.y,
+                    drift.x + self.rng.uniform(-14.0, 14.0),
+                    drift.y * 0.35 + self.rng.uniform(22.0, 46.0),
+                    self.rng.uniform(*ROCK_FLAKE_LIFE),
+                    self.rng.choice(ROCK_FLAKE_SIZES),
+                    self.rng,
+                    kind="rock",
+                )
             )
-        )
 
     def _shed_from_rect(self, rect, dt):
         if rect is None or len(self.flakes) >= self.cap:
@@ -237,11 +260,12 @@ class SnowField:
                 self.rng.uniform(*UI_FLAKE_LIFE),
                 1,
                 self.rng,
+                kind="ui",
             )
         )
 
 
-def _flake(x, y, vx, vy, life, size, rng):
+def _flake(x, y, vx, vy, life, size, rng, kind="ambient"):
     return {
         "x": float(x),
         "y": float(y),
@@ -252,7 +276,20 @@ def _flake(x, y, vx, vy, life, size, rng):
         "size": int(size),
         "sway": rng.uniform(1.4, 3.2),
         "phase": rng.uniform(0.0, math.tau),
+        "kind": kind,
     }
+
+
+def _draw_flake(surface, flake, color, crystalline=False):
+    """A soft white speck. Rock flakes get a tiny crystal so they read in motion."""
+    x = int(flake["x"])
+    y = int(flake["y"])
+    size = max(1, int(flake["size"]))
+    pygame.draw.circle(surface, color, (x, y), size)
+    if crystalline and size >= 2:
+        arm = size + 1
+        pygame.draw.line(surface, COLOR_ICE_HIGHLIGHT, (x - arm, y), (x + arm, y), 1)
+        pygame.draw.line(surface, COLOR_ICE_HIGHLIGHT, (x, y - arm), (x, y + arm), 1)
 
 
 def update_play(dt, rocks=()):
@@ -285,19 +322,86 @@ def draw_ui(surface):
     ui_snow().draw(surface)
 
 
+def asteroid_icicles(asteroid):
+    """Icicle layout for one rock. Seeded from spawn, so the spikes do not flicker.
+
+    Each icicle hangs below the hit circle. Collision still uses asteroid.radius.
+    """
+    rng = random.Random(getattr(asteroid, "ice_seed", 1))
+    radius = float(asteroid.radius)
+    cx = float(asteroid.position.x)
+    cy = float(asteroid.position.y)
+    if radius <= 22:
+        count = 3
+    elif radius <= 42:
+        count = 4
+    else:
+        count = 5
+    icicles = []
+    # Lower rim only. Screen y grows downward, so sin is positive on the underside.
+    start = math.radians(28)
+    span = math.radians(124)
+    for index in range(count):
+        t = (index + 0.5) / count
+        angle = start + span * t + rng.uniform(-0.06, 0.06)
+        attach = pygame.Vector2(cx + math.cos(angle) * (radius - 1), cy + math.sin(angle) * (radius - 1))
+        length = radius * rng.uniform(0.28, 0.46)
+        width = max(2.0, radius * rng.uniform(0.07, 0.11))
+        lean = rng.uniform(-0.18, 0.18)
+        tip = pygame.Vector2(attach.x + lean * length, attach.y + length)
+        icicles.append(
+            {
+                "attach": attach,
+                "tip": tip,
+                "width": width,
+                "length": length,
+            }
+        )
+    return icicles
+
+
 def draw_frosted_asteroid(surface, asteroid) -> None:
-    """Keep the original outline and radius. Ice sits inside the silhouette."""
+    """Ice crust, facets, and hanging icicles. Radius and hit circle stay the same."""
     color = asteroid.color()
-    pygame.draw.circle(surface, color, asteroid.position, asteroid.radius, LINE_WIDTH)
-    inner = max(3, int(asteroid.radius) - 4)
-    pygame.draw.circle(surface, COLOR_FROST, asteroid.position, inner, 1)
-    # Snow sitting on the upper rim. The arc stays inside the hit circle.
-    cx = int(asteroid.position.x)
-    cy = int(asteroid.position.y)
-    radius = int(asteroid.radius)
-    cap = pygame.Rect(cx - radius + 2, cy - radius + 2, (radius - 2) * 2, (radius - 2) * 2)
+    cx = float(asteroid.position.x)
+    cy = float(asteroid.position.y)
+    radius = float(asteroid.radius)
+    rng = random.Random(getattr(asteroid, "ice_seed", 1) ^ 0x9E3779B9)
+
+    # Faint ice wash inside the original circle. The starfield still shows through.
+    wash_r = max(4, int(radius) - 1)
+    wash = pygame.Surface((wash_r * 2 + 2, wash_r * 2 + 2), pygame.SRCALPHA)
+    pygame.draw.circle(wash, COLOR_ICE_WASH, (wash_r + 1, wash_r + 1), wash_r)
+    surface.blit(wash, (int(cx) - wash_r - 1, int(cy) - wash_r - 1))
+
+    # Original outline keeps the rock's size color. Ice crust sits just inside it.
+    pygame.draw.circle(surface, color, asteroid.position, radius, LINE_WIDTH)
+    inner = max(3, int(radius) - 3)
+    pygame.draw.circle(surface, COLOR_FROST, asteroid.position, inner, 2)
+    crust = max(3, int(radius) - 6)
+    pygame.draw.circle(surface, COLOR_ICE_CORE, asteroid.position, crust, 1)
+
+    # Facet chords. Short ice cracks, not a filled gem.
+    facets = 3 if radius < 30 else 5
+    for _ in range(facets):
+        a1 = rng.uniform(0.0, math.tau)
+        a2 = a1 + rng.uniform(0.7, 1.6)
+        r1 = radius * rng.uniform(0.28, 0.72)
+        r2 = radius * rng.uniform(0.28, 0.72)
+        p1 = (cx + math.cos(a1) * r1, cy + math.sin(a1) * r1)
+        p2 = (cx + math.cos(a2) * r2, cy + math.sin(a2) * r2)
+        pygame.draw.line(surface, COLOR_ICE_EDGE, p1, p2, 1)
+
+    # Snow cap and a bright highlight on the upper-left, as if lit from above.
+    cap = pygame.Rect(int(cx - radius + 2), int(cy - radius + 2), int((radius - 2) * 2), int((radius - 2) * 2))
     if cap.w > 4 and cap.h > 4:
-        pygame.draw.arc(surface, COLOR_SNOW, cap, math.radians(35), math.radians(145), 2)
+        pygame.draw.arc(surface, COLOR_ICE_HIGHLIGHT, cap, math.radians(30), math.radians(150), 3)
+    highlight = (
+        int(cx - radius * 0.35),
+        int(cy - radius * 0.55),
+    )
+    pygame.draw.circle(surface, COLOR_ICE_HIGHLIGHT, highlight, 2 if radius >= 30 else 1)
+
     caps = 3 if radius < 30 else 5
     for index in range(caps):
         t = (index + 1) / (caps + 1)
@@ -305,6 +409,30 @@ def draw_frosted_asteroid(surface, asteroid) -> None:
         px = cx + math.cos(angle) * (radius - 4)
         py = cy - math.sin(angle) * (radius - 4)
         pygame.draw.circle(surface, COLOR_SNOW, (int(px), int(py)), 2 if radius >= 40 else 1)
+
+    for icicle in asteroid_icicles(asteroid):
+        _draw_icicle(surface, icicle)
+
+
+def _draw_icicle(surface, icicle) -> None:
+    """A tapered pale spike with a white ridge so it reads on dark space."""
+    attach = icicle["attach"]
+    tip = icicle["tip"]
+    width = icicle["width"]
+    direction = tip - attach
+    if direction.length_squared() < 1:
+        return
+    normal = pygame.Vector2(-direction.y, direction.x)
+    if normal.length_squared() > 0:
+        normal = normal.normalize() * (width * 0.5)
+    left = attach + normal
+    right = attach - normal
+    points = [(left.x, left.y), (right.x, right.y), (tip.x, tip.y)]
+    pygame.draw.polygon(surface, COLOR_FROST, points)
+    pygame.draw.polygon(surface, COLOR_ICE_EDGE, points, 1)
+    ridge_end = attach + direction * 0.82
+    pygame.draw.line(surface, COLOR_ICE_HIGHLIGHT, (attach.x, attach.y), (ridge_end.x, ridge_end.y), 1)
+    pygame.draw.circle(surface, COLOR_ICE_HIGHLIGHT, (int(tip.x), int(tip.y)), 1)
 
 
 def decorate_button(surface, rect, selected=False, night=False) -> None:

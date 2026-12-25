@@ -14,11 +14,15 @@ from constants import (
 )
 from controls import TouchController
 from holiday_event import (
+    COLOR_ICE_HIGHLIGHT,
+    COLOR_SNOW,
     HOLIDAY_EVENT_ENABLED,
     MAX_PLAY_FLAKES,
+    asteroid_icicles,
     burst_from_rock,
     is_enabled,
     play_flake_count,
+    play_snow,
     reset,
     set_enabled,
     ui_flake_count,
@@ -51,11 +55,28 @@ def _has_color_near_rim(surface, rock, color):
     return False
 
 
+def _has_icicles_below(surface, rock):
+    """Icicles hang past the hit circle. Look for ice pixels under the rock."""
+    cx, cy, radius = int(rock.position.x), int(rock.position.y), int(rock.radius)
+    ice = {
+        COLOR_SNOW,
+        COLOR_ICE_HIGHLIGHT,
+        (214, 236, 248),
+        (170, 214, 236),
+        (168, 214, 236),
+    }
+    for y in range(cy + radius + 2, min(SCREEN_HEIGHT, cy + radius + int(radius * 0.55) + 4)):
+        for x in range(max(0, cx - radius), min(SCREEN_WIDTH, cx + radius + 1)):
+            if surface.get_at((x, y))[:3] in ice:
+                return True
+    return False
+
+
 def _has_frost_inside(surface, rock):
-    from holiday_event import COLOR_FROST_DIM, COLOR_SNOW
+    from holiday_event import COLOR_FROST, COLOR_FROST_DIM, COLOR_ICE_CORE, COLOR_ICE_HIGHLIGHT, COLOR_SNOW
 
     cx, cy, radius = int(rock.position.x), int(rock.position.y), int(rock.radius)
-    frost = {COLOR_FROST_DIM, COLOR_SNOW}
+    frost = {COLOR_FROST_DIM, COLOR_SNOW, COLOR_FROST, COLOR_ICE_CORE, COLOR_ICE_HIGHLIGHT}
     for dx in range(-radius + 2, radius - 1):
         for dy in range(-radius + 2, 1):
             x, y = cx + dx, cy + dy
@@ -115,6 +136,28 @@ class HolidaySnowTests(unittest.TestCase):
             rock.update(1 / 60)
             update_play(1 / 60, (rock,))
         self.assertGreater(play_flake_count(), before)
+        rock_flakes = [flake for flake in play_snow().flakes if flake.get("kind") == "rock"]
+        self.assertGreater(len(rock_flakes), 4)
+        self.assertTrue(all(flake["size"] >= 2 for flake in rock_flakes))
+
+    def test_rock_snow_draws_bright_enough_to_see(self):
+        rock = Asteroid(400, 300, ASTEROID_MIN_RADIUS * 3)
+        rock.velocity = pygame.Vector2(70, 8)
+        reset()
+        for _ in range(36):
+            rock.update(1 / 60)
+            update_play(1 / 60, (rock,))
+        surface = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
+        surface.fill((4, 6, 16))
+        play_snow().draw(surface)
+        bright = 0
+        for flake in play_snow().flakes:
+            if flake.get("kind") != "rock":
+                continue
+            pixel = surface.get_at((int(flake["x"]) % SCREEN_WIDTH, int(flake["y"]) % SCREEN_HEIGHT))[:3]
+            if sum(pixel) >= sum(COLOR_SNOW) - 30:
+                bright += 1
+        self.assertGreater(bright, 3)
 
     def test_split_bursts_frost_without_changing_the_split(self):
         rock = Asteroid(200, 200, ASTEROID_MIN_RADIUS * 3)
@@ -182,6 +225,35 @@ class HolidayLookTests(unittest.TestCase):
         self.assertEqual(rock.color(), COLOR_ASTEROID_LARGE)
         self.assertTrue(_has_color_near_rim(surface, rock, COLOR_ASTEROID_LARGE))
         self.assertTrue(_has_frost_inside(surface, rock))
+        self.assertTrue(_has_icicles_below(surface, rock))
+
+    def test_icicles_are_stable_and_scale_with_radius(self):
+        large = Asteroid(200, 180, ASTEROID_MIN_RADIUS * 3)
+        small = Asteroid(200, 180, ASTEROID_MIN_RADIUS)
+        first = asteroid_icicles(large)
+        large.position += pygame.Vector2(40, 12)
+        moved = asteroid_icicles(large)
+        self.assertEqual(len(first), len(moved))
+        self.assertGreaterEqual(len(first), 4)
+        self.assertGreater(len(first), len(asteroid_icicles(small)))
+        for before, after in zip(first, moved):
+            self.assertAlmostEqual(before["length"], after["length"])
+            self.assertGreater(before["tip"].y, large.position.y - 40)
+        for icicle in first:
+            self.assertGreater(icicle["tip"].y, 180 + large.radius - 2)
+        again = asteroid_icicles(Asteroid(200, 180, ASTEROID_MIN_RADIUS * 3))
+        self.assertEqual(
+            [(round(item["length"], 4), round(item["width"], 4)) for item in first],
+            [(round(item["length"], 4), round(item["width"], 4)) for item in again],
+        )
+
+    def test_icicles_do_not_change_collision_radius(self):
+        left = Asteroid(0, 0, 20)
+        right = Asteroid(41, 0, 20)
+        self.assertEqual(left.radius, 20)
+        self.assertFalse(left.collides_with(right))
+        right.position.x = 40
+        self.assertTrue(left.collides_with(right))
 
     def test_plain_rock_draw_returns_when_the_theme_is_off(self):
         set_enabled(False)
@@ -191,6 +263,7 @@ class HolidayLookTests(unittest.TestCase):
         rock.draw(surface)
         self.assertTrue(_has_color_near_rim(surface, rock, rock.color()))
         self.assertFalse(_has_frost_inside(surface, rock))
+        self.assertFalse(_has_icicles_below(surface, rock))
 
     def test_holiday_buttons_keep_their_hit_targets(self):
         menu = MainMenu()
