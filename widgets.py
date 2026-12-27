@@ -39,6 +39,9 @@ def draw_glow_button(screen, rect, label, font, selected=False, subtitle=None, s
         screen.blit(sub, sub.get_rect(midtop=(rect.centerx, top + text.get_height() - 2)))
     else:
         screen.blit(text, text.get_rect(center=rect.center))
+    from holiday_event import decorate_button
+
+    decorate_button(screen, rect, selected=selected, night=False)
 
 
 def draw_options_button(screen, rect, label, font, selected=False, subtitle=None, subfont=None):
@@ -76,6 +79,9 @@ def draw_options_button(screen, rect, label, font, selected=False, subtitle=None
         screen.blit(sub, sub.get_rect(midtop=(rect.centerx, top + text.get_height() - 6)))
     else:
         screen.blit(text, text.get_rect(center=rect.center))
+    from holiday_event import decorate_button
+
+    decorate_button(screen, rect, selected=selected, night=True)
 
 
 def _night_fill(width, height, selected, radius):
